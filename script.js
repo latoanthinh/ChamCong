@@ -598,8 +598,7 @@ function updateMonthStats() {
     const monthData = globalAttendanceData.filter(item => item?.date?.startsWith(month));
     let work = 0;
     let leave = 0;
-    let late = 0;
-    let missing = 0;
+    let earlyLeave = 0;
 
     monthData.forEach(item => {
         const status = getEffectiveStatus(item);
@@ -607,8 +606,7 @@ function updateMonthStats() {
             leave += 1;
         } else {
             work += 1;
-            if (status === 'Đi trễ') late += 1;
-            if (hasMissingTime(item)) missing += 1;
+            if (status.startsWith('Về sớm')) earlyLeave += 1;
         }
     });
 
@@ -618,22 +616,7 @@ function updateMonthStats() {
     };
     setStat('statWorkDays', work);
     setStat('statLeaveDays', leave);
-    setStat('statLateDays', late);
-    setStat('statMissingDays', missing);
-    setStat('statOvertimeHours', Number(currentMonthPayroll?.overtimeHours || 0).toFixed(2));
-    setStat('statOvertimePay', formatCurrency(currentMonthPayroll?.overtimePay || 0));
-}
-
-async function loadEmployeePayrollSummary(month) {
-    currentMonthPayroll = null;
-    if (!currentUser) return;
-    try {
-        const payrollSnapshot = await getDoc(doc(db, 'users', currentUser.uid, 'payroll', month));
-        currentMonthPayroll = payrollSnapshot.exists() ? payrollSnapshot.data() : null;
-    } catch (error) {
-        console.error(error);
-    }
-    updateMonthStats();
+    setStat('statEarlyLeaveDays', earlyLeave);
 }
 
 function updateLiveClock() {
@@ -1039,7 +1022,6 @@ document.getElementById('reportMonth').value = todayStr.slice(0, 7);
 
 let globalAttendanceData = [];
 let todayExistingRecord = null;
-let currentMonthPayroll = null;
 const fixedHolidayNames = {
     '01-01': 'Tết Dương lịch',
     '04-30': 'Ngày Giải phóng miền Nam',
@@ -1465,7 +1447,6 @@ function openPrintDialog() {
 document.getElementById('reportMonth').addEventListener('change', () => {
     renderAttendanceList();
     updateMonthStats();
-    loadEmployeePayrollSummary(document.getElementById('reportMonth').value || todayStr.slice(0, 7));
 });
 document.getElementById('reportStatus').addEventListener('change', renderAttendanceList);
 
@@ -1589,7 +1570,6 @@ function renderEmployees() {
                     </div>
                     <div class="employee-actions">
                         <button type="button" class="btn-secondary" data-view-attendance="${escapeHtml(employee.uid)}">Xem công</button>
-                        <button type="button" class="btn-secondary" data-view-payroll="${escapeHtml(employee.uid)}">Tính lương</button>
                         <button type="button" class="btn-secondary" data-edit-employee="${escapeHtml(employee.uid)}">Sửa</button>
                         <button type="button" class="${employee.active === false ? 'btn-secondary' : 'btn-danger'}" data-toggle-employee="${escapeHtml(employee.uid)}">${employee.active === false ? 'Mở khóa' : 'Khóa'}</button>
                         <button type="button" class="btn-danger" data-delete-employee="${escapeHtml(employee.uid)}">Xóa</button>
@@ -1602,9 +1582,6 @@ function renderEmployees() {
     });
     list.querySelectorAll('[data-view-attendance]').forEach(button => {
         button.addEventListener('click', () => viewEmployeeAttendance(button.dataset.viewAttendance));
-    });
-    list.querySelectorAll('[data-view-payroll]').forEach(button => {
-        button.addEventListener('click', () => openPayrollModal(button.dataset.viewPayroll));
     });
     list.querySelectorAll('[data-toggle-employee]').forEach(button => {
         button.addEventListener('click', () => toggleEmployee(button.dataset.toggleEmployee));
@@ -1838,29 +1815,15 @@ async function editEmployeeAttendance(uid, date) {
 async function editEmployee(uid) {
     const employee = employees.find(item => item.uid === uid);
     if (!employee) return;
-    const payroll = employee.payroll || {};
     const result = await Swal.fire({
         title: 'Sửa nhân viên',
         html: `
             <input id="employeeDisplayName" class="swal2-input" value="${escapeHtml(employee.displayName || '')}" placeholder="Tên hiển thị">
             <input id="employeeDepartment" class="swal2-input" value="${escapeHtml(employee.department || '')}" placeholder="Phòng ban / Bộ phận">
-            <input id="employeeRole" class="swal2-input" maxlength="80" value="${escapeHtml(employee.role || 'Nhân viên')}" placeholder="Chức vụ">
-            <div class="admin-payroll-form">
-                <strong>Thiết lập tính lương</strong>
-                <div class="admin-payroll-grid">
-                    <label class="admin-payroll-input"><span>Tổng lương / tháng</span><input id="employeeTotalSalary" class="swal2-input" inputmode="numeric" value="${formatNumberInput(payroll.totalSalary || employee.totalSalary || 8200000)}"></label>
-                    <label class="admin-payroll-input"><span>Lương đóng BHXH</span><input id="employeeInsuranceSalary" class="swal2-input" inputmode="numeric" value="${formatNumberInput(payroll.insuranceSalary || employee.insuranceSalary || 5681800)}"></label>
-                    <label class="admin-payroll-input"><span>Phụ cấp mặc định</span><input id="employeeAllowance" class="swal2-input" inputmode="numeric" value="${formatNumberInput(payroll.allowance || 0)}"></label>
-                    <label class="admin-payroll-input"><span>Giờ chuẩn / ngày</span><input id="employeeWorkHours" class="swal2-input" type="number" min="1" max="24" step="0.5" value="${Number(payroll.workHoursPerDay || 8)}"></label>
-                    <label class="admin-payroll-input"><span>Nghỉ giữa ca (phút)</span><input id="employeeBreakMinutes" class="swal2-input" type="number" min="0" max="240" step="15" value="${Number(payroll.breakMinutes || 60)}"></label>
-                    <label class="admin-payroll-input"><span>Hệ số tăng ca</span><input id="employeeOvertimeMultiplier" class="swal2-input" type="number" min="1" max="3" step="0.1" value="${Number(payroll.overtimeMultiplier || 1.5)}"></label>
-                </div>
-                <small>Tiền công 1 ngày tự động tính theo số ngày thực tế của tháng: 30 hoặc 31 ngày. BHXH tự động tính 10,5% trên lương đóng BHXH.</small>
-            </div>`,
+            <input id="employeeRole" class="swal2-input" maxlength="80" value="${escapeHtml(employee.role || 'Nhân viên')}" placeholder="Chức vụ">`,
         showCancelButton: true,
         confirmButtonText: 'Lưu',
         cancelButtonText: 'Hủy',
-        didOpen: () => bindNumberFormatting(['employeeTotalSalary', 'employeeInsuranceSalary', 'employeeAllowance']),
         preConfirm: () => {
             const displayName = document.getElementById('employeeDisplayName').value.trim();
             const role = document.getElementById('employeeRole').value.trim();
@@ -1872,29 +1835,10 @@ async function editEmployee(uid) {
                 Swal.showValidationMessage('Vui lòng nhập chức vụ nhân viên.');
                 return undefined;
             }
-            const totalSalary = parseNumberInput(document.getElementById('employeeTotalSalary').value);
-            const insuranceSalary = parseNumberInput(document.getElementById('employeeInsuranceSalary').value);
-            const workDaysPerMonth = 30;
-            const workHoursPerDay = Number(document.getElementById('employeeWorkHours').value || 8);
-            const breakMinutes = Number(document.getElementById('employeeBreakMinutes').value || 60);
-            const overtimeMultiplier = Number(document.getElementById('employeeOvertimeMultiplier').value || 1.5);
-            if (totalSalary < 0 || insuranceSalary < 0 || workDaysPerMonth <= 0 || workHoursPerDay <= 0 || breakMinutes < 0 || overtimeMultiplier < 1 || overtimeMultiplier > 3) {
-                Swal.showValidationMessage('Thông số lương phải là số hợp lệ và không âm.');
-                return undefined;
-            }
             return {
                 displayName,
                 department: document.getElementById('employeeDepartment').value.trim(),
-                role,
-                payroll: {
-                    totalSalary,
-                    insuranceSalary,
-                    allowance: parseNumberInput(document.getElementById('employeeAllowance').value),
-                    workDaysPerMonth,
-                    workHoursPerDay,
-                    breakMinutes,
-                    overtimeMultiplier
-                }
+                role
             };
         }
     });
@@ -1903,7 +1847,7 @@ async function editEmployee(uid) {
         await setDoc(doc(db, 'users', uid), { ...result.value, updatedAt: serverTimestamp(), updatedBy: currentUser.uid }, { merge: true });
         await setDoc(doc(db, 'auditLogs', `${Date.now()}-${uid}`), {
             action: 'UPDATE_EMPLOYEE_PROFILE', employeeUid: uid,
-            before: { displayName: employee.displayName || '', role: employee.role || 'Nhân viên', department: employee.department || '', payroll: employee.payroll || {} },
+            before: { displayName: employee.displayName || '', role: employee.role || 'Nhân viên', department: employee.department || '' },
             after: result.value, updatedBy: currentUser.uid, updatedAt: serverTimestamp()
         });
         await loadEmployees();
@@ -1944,7 +1888,7 @@ async function deleteEmployee(uid) {
     if (deleteButton) deleteButton.disabled = true;
     Swal.fire({
         title: 'Đang xóa nhân viên',
-        text: `Đang xóa hồ sơ, chấm công và lương của ${employeeName}...`,
+        text: `Đang xóa hồ sơ và dữ liệu chấm công của ${employeeName}...`,
         allowOutsideClick: false,
         didOpen: () => Swal.showLoading()
     });
@@ -1998,268 +1942,6 @@ async function deleteUserSubcollection(uid, collectionName) {
         snapshot.docs.slice(start, start + 450).forEach(record => batch.delete(record.ref));
         await batch.commit();
     }
-}
-
-function formatCurrency(value) {
-    return `${Math.round(Number(value) || 0).toLocaleString('vi-VN')} đ`;
-}
-
-function formatNumberInput(value) {
-    const number = Number(String(value ?? '').replace(/\./g, '').replace(/,/g, ''));
-    return Number.isFinite(number) ? number.toLocaleString('vi-VN') : '';
-}
-
-function parseNumberInput(value) {
-    const normalized = String(value ?? '').replace(/\./g, '').replace(/,/g, '').replace(/\s/g, '');
-    const number = Number(normalized);
-    return Number.isFinite(number) ? number : 0;
-}
-
-function getEmployeePayrollConfig(employee) {
-    const config = employee?.payroll || {};
-    return {
-        totalSalary: Number(config.totalSalary || employee?.totalSalary || 8200000),
-        insuranceSalary: Number(config.insuranceSalary || employee?.insuranceSalary || 5681800),
-        allowance: Number(config.allowance || 0),
-        workDaysPerMonth: Number(config.workDaysPerMonth || 30),
-        workHoursPerDay: Number(config.workHoursPerDay || 8),
-        breakMinutes: Number(config.breakMinutes ?? 60),
-        overtimeMultiplier: Number(config.overtimeMultiplier || 1.5)
-    };
-}
-
-function calculatePayroll(employee, month, adjustments = {}) {
-    const config = getEmployeePayrollConfig(employee);
-    const records = (employeeAttendance.get(employee.uid) || [])
-        .filter(record => !month || String(record.date || '').startsWith(month));
-    const standardMinutes = config.workHoursPerDay * 60;
-    let workDayEquivalent = 0;
-    let requestedPaidLeaveDays = 0;
-    let unpaidLeaveDays = 0;
-    let totalWorkMinutes = 0;
-    let overtimeMinutes = 0;
-    let lateDays = 0;
-    let forgottenDays = 0;
-    let missingDays = 0;
-    let earlyLeaveMinutes = 0;
-
-    records.forEach(record => {
-        const status = getEffectiveStatus(record);
-        if (status.includes('Nghỉ')) {
-            if (status.includes('Nghỉ phép')) requestedPaidLeaveDays += 1;
-            else unpaidLeaveDays += 1;
-            return;
-        }
-        if (status === 'Đi trễ') lateDays += 1;
-        if (status === 'Quên chấm công') forgottenDays += 1;
-        const checkIn = parseTime(record.checkIn);
-        const checkOut = parseTime(record.checkOut);
-        if (checkIn === null || checkOut === null) {
-            missingDays += 1;
-            return;
-        }
-        const elapsedMinutes = checkOut < checkIn ? checkOut + (24 * 60) - checkIn : checkOut - checkIn;
-        const netMinutes = Math.max(0, elapsedMinutes - config.breakMinutes);
-        totalWorkMinutes += netMinutes;
-        workDayEquivalent += Math.min(netMinutes, standardMinutes) / standardMinutes;
-        const scheduledEnd = parseTime(employee.attendanceSchedules?.[record.date]?.checkOutTime) ?? (18 * 60) + 30;
-        if (checkOut < scheduledEnd) {
-            earlyLeaveMinutes += scheduledEnd - checkOut;
-        }
-    });
-
-    const monthDays = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
-    const paidLeaveDays = Math.min(requestedPaidLeaveDays, 3);
-    unpaidLeaveDays += Math.max(0, requestedPaidLeaveDays - paidLeaveDays);
-    const dayRate = config.totalSalary / monthDays;
-    const hourRate = dayRate / config.workHoursPerDay;
-    const workPay = dayRate * workDayEquivalent;
-    const leavePay = dayRate * paidLeaveDays;
-    const overtimeHours = adjustments.overtimeHours === undefined
-        ? overtimeMinutes / 60
-        : Math.max(0, Number(adjustments.overtimeHours) || 0);
-    const overtimePay = hourRate * overtimeHours * config.overtimeMultiplier;
-    const allowance = Number(adjustments.allowance ?? config.allowance);
-    const bonus = Number(adjustments.bonus || 0);
-    const insurance = config.insuranceSalary * 0.105;
-    const advance = Number(adjustments.advance || 0);
-    const tax = Number(adjustments.tax || 0);
-    const earlyLeaveDeduction = (hourRate / 60) * earlyLeaveMinutes;
-    const automaticLateDeduction = lateDays * 50000;
-    const automaticForgottenDeduction = forgottenDays * 20000;
-    const lateDeduction = adjustments.lateDeduction === undefined ? automaticLateDeduction : Number(adjustments.lateDeduction || 0);
-    const forgottenDeduction = adjustments.forgottenDeduction === undefined ? automaticForgottenDeduction : Number(adjustments.forgottenDeduction || 0);
-    const otherDeduction = Number(adjustments.otherDeduction || 0);
-    const grossPay = workPay + leavePay + overtimePay + allowance + bonus;
-    const totalDeduction = insurance + advance + tax + lateDeduction + forgottenDeduction + earlyLeaveDeduction + otherDeduction;
-
-    return {
-        month, config, records, monthDays, requestedPaidLeaveDays, workDayEquivalent, paidLeaveDays, unpaidLeaveDays, totalWorkMinutes,
-        overtimeMinutes, lateDays, forgottenDays, missingDays, earlyLeaveMinutes, earlyLeaveDeduction, dayRate, hourRate, workPay, leavePay,
-        overtimeHours, overtimePay, allowance, bonus, insurance, advance, tax, lateDeduction, forgottenDeduction,
-        otherDeduction, grossPay, totalDeduction, netPay: grossPay - totalDeduction
-    };
-}
-
-function payrollInputValue(id) {
-    return parseNumberInput(document.getElementById(id)?.value || 0);
-}
-
-function bindNumberFormatting(ids) {
-    ids.forEach(id => {
-        const input = document.getElementById(id);
-        if (!input) return;
-        input.value = formatNumberInput(input.value);
-        input.addEventListener('input', () => {
-            input.value = formatNumberInput(input.value.replace(/[^0-9]/g, ''));
-        });
-    });
-}
-
-function renderPayrollPreview(employee, month) {
-    const adjustments = {
-        allowance: payrollInputValue('payrollAllowance'),
-        bonus: payrollInputValue('payrollBonus'),
-        overtimeHours: Number(document.getElementById('payrollOvertimeHoursInput')?.value || 0),
-        advance: payrollInputValue('payrollAdvance'),
-        tax: payrollInputValue('payrollTax'),
-        lateDeduction: payrollInputValue('payrollLateDeduction'),
-        forgottenDeduction: payrollInputValue('payrollForgottenDeduction'),
-        otherDeduction: payrollInputValue('payrollOtherDeduction')
-    };
-    const summary = calculatePayroll(employee, month, adjustments);
-    const valueMap = {
-        payrollWorkDays: summary.workDayEquivalent.toFixed(2),
-        payrollOvertimeHours: summary.overtimeHours.toFixed(2),
-        payrollLeaveDays: summary.paidLeaveDays.toFixed(2),
-        payrollEarlyLeaveDeduction: formatCurrency(summary.earlyLeaveDeduction),
-        payrollUnpaidLeaveDays: summary.unpaidLeaveDays.toFixed(2),
-        payrollWorkPay: formatCurrency(summary.workPay),
-        payrollLeavePay: formatCurrency(summary.leavePay),
-        payrollOvertimePay: formatCurrency(summary.overtimePay),
-        payrollInsurance: formatCurrency(summary.insurance),
-        payrollGross: formatCurrency(summary.grossPay),
-        payrollDeduction: formatCurrency(summary.totalDeduction),
-        payrollNet: formatCurrency(summary.netPay)
-    };
-    Object.entries(valueMap).forEach(([id, value]) => {
-        const element = document.getElementById(id);
-        if (element) element.textContent = value;
-    });
-    return { summary, adjustments };
-}
-
-async function openPayrollModal(uid) {
-    const employee = employees.find(item => item.uid === uid);
-    if (!employee) return;
-    const month = document.getElementById('adminMonth').value || todayStr.slice(0, 7);
-    const config = getEmployeePayrollConfig(employee);
-    const savedPayrollSnapshot = await getDoc(doc(db, 'users', uid, 'payroll', month));
-    const savedPayroll = savedPayrollSnapshot.exists() ? savedPayrollSnapshot.data() : {};
-    const calculatedDefault = calculatePayroll(employee, month, {});
-    const initial = {
-        allowance: savedPayroll.allowance ?? config.allowance,
-        bonus: savedPayroll.bonus || 0,
-        overtimeHours: savedPayroll.overtimeHours ?? calculatedDefault.overtimeHours,
-        advance: savedPayroll.advance || 0,
-        tax: savedPayroll.tax || 0,
-        lateDeduction: savedPayroll.lateDeduction ?? calculatedDefault.lateDeduction,
-        forgottenDeduction: savedPayroll.forgottenDeduction ?? calculatedDefault.forgottenDeduction,
-        otherDeduction: savedPayroll.otherDeduction || 0
-    };
-    const result = await Swal.fire({
-        title: `Phiếu lương tháng ${month.slice(5)}/${month.slice(0, 4)}`,
-        html: `
-            <div class="payroll-modal">
-                <div class="payroll-employee"><strong>${escapeHtml(employee.displayName || employee.email || 'Nhân viên')}</strong><span>${escapeHtml(employee.department || 'Chưa cập nhật phòng ban')} · ${escapeHtml(employee.email || '')}</span></div>
-                <div class="payroll-metrics"><div><small>Ngày công</small><strong id="payrollWorkDays">0</strong></div><div><small>Giờ tăng ca admin xác nhận</small><strong id="payrollOvertimeHours">0</strong></div><div><small>Phép có lương</small><strong id="payrollLeaveDays">0</strong></div></div>
-                <div class="payroll-columns">
-                    <div><h4>Các khoản được hưởng</h4><label>Giờ tăng ca admin xác nhận <input id="payrollOvertimeHoursInput" type="number" min="0" step="0.25" value="${initial.overtimeHours}"></label><p>Lương ngày công <b id="payrollWorkPay">0 đ</b></p><p>Tổng tiền phép có lương <b id="payrollLeavePay">0 đ</b></p><p>Lương tăng ca (${config.overtimeMultiplier}x) <b id="payrollOvertimePay">0 đ</b></p><label>Phụ cấp <input id="payrollAllowance" inputmode="numeric" value="${formatNumberInput(initial.allowance)}"></label><label>Thưởng <input id="payrollBonus" inputmode="numeric" value="${formatNumberInput(initial.bonus)}"></label></div>
-                    <div><h4>Các khoản phải thu</h4><p>Nộp BHXH (10,5%) <b id="payrollInsurance">0 đ</b></p><p>Khấu trừ về sớm <b id="payrollEarlyLeaveDeduction">0 đ</b></p><label>Ứng lương <input id="payrollAdvance" inputmode="numeric" value="${formatNumberInput(Math.min(initial.advance, 4000000))}"></label><small>Giới hạn tối đa: 4.000.000 đ</small><label>Thuế TNCN <input id="payrollTax" inputmode="numeric" value="${formatNumberInput(initial.tax)}"></label><label>Khấu trừ đi trễ (50.000/ngày) <input id="payrollLateDeduction" inputmode="numeric" value="${formatNumberInput(initial.lateDeduction)}"></label><label>Khấu trừ quên công (20.000/ngày) <input id="payrollForgottenDeduction" inputmode="numeric" value="${formatNumberInput(initial.forgottenDeduction)}"></label><label>Khấu trừ khác <input id="payrollOtherDeduction" inputmode="numeric" value="${formatNumberInput(initial.otherDeduction)}"></label></div>
-                </div>
-                <div class="payroll-total"><span>Tổng thu nhập <b id="payrollGross">0 đ</b></span><span>Tổng khấu trừ <b id="payrollDeduction">0 đ</b></span><strong>Thực nhận <em id="payrollNet">0 đ</em></strong></div>
-                <small class="payroll-note">Tối đa 3 ngày nghỉ phép được hưởng lương trong tháng. Ngày vượt phép không tính lương. Tăng ca tính theo số giờ admin xác nhận và hệ số ${config.overtimeMultiplier}x.</small>
-            </div>`,
-        showCancelButton: true,
-        confirmButtonText: 'Lưu & in phiếu lương',
-        cancelButtonText: 'Đóng',
-        width: 760,
-        customClass: { popup: 'payroll-popup' },
-        didOpen: () => {
-            bindNumberFormatting(['payrollAllowance', 'payrollBonus', 'payrollAdvance', 'payrollTax', 'payrollLateDeduction', 'payrollForgottenDeduction', 'payrollOtherDeduction']);
-            ['payrollAllowance', 'payrollBonus', 'payrollAdvance', 'payrollTax', 'payrollLateDeduction', 'payrollForgottenDeduction', 'payrollOtherDeduction', 'payrollOvertimeHoursInput'].forEach(id => {
-                document.getElementById(id).addEventListener('input', () => renderPayrollPreview(employee, month));
-            });
-            renderPayrollPreview(employee, month);
-        },
-        preConfirm: () => {
-            if (payrollInputValue('payrollAdvance') > 4000000) {
-                Swal.showValidationMessage('Ứng lương tối đa là 4.000.000 đ.');
-                return undefined;
-            }
-            return renderPayrollPreview(employee, month);
-        }
-    });
-    if (!result.isConfirmed) return;
-    const { summary, adjustments } = result.value;
-    try {
-        await setDoc(doc(db, 'users', uid, 'payroll', month), {
-            ...adjustments,
-            month: summary.month,
-            workDayEquivalent: summary.workDayEquivalent,
-            paidLeaveDays: summary.paidLeaveDays,
-            overtimeMinutes: summary.overtimeMinutes,
-            overtimeHours: summary.overtimeHours,
-            workPay: summary.workPay,
-            leavePay: summary.leavePay,
-            overtimePay: summary.overtimePay,
-            earlyLeaveDeduction: summary.earlyLeaveDeduction,
-            insurance: summary.insurance,
-            grossPay: summary.grossPay,
-            totalDeduction: summary.totalDeduction,
-            netPay: summary.netPay,
-            employeeUid: uid,
-            updatedAt: serverTimestamp(),
-            updatedBy: currentUser.uid
-        });
-        preparePayrollPrint(employee, summary);
-        openPrintDialog();
-    } catch (error) {
-        console.error(error);
-        Swal.fire('Lỗi', 'Không thể lưu phiếu lương. Hãy kiểm tra Firestore Rules.', 'error');
-    }
-}
-
-function preparePayrollPrint(employee, summary) {
-    const printSection = document.getElementById('payroll-print-section');
-    if (!printSection) return;
-    const setText = (id, value) => {
-        const element = document.getElementById(id);
-        if (element) element.textContent = value;
-    };
-    setText('payroll-print-name', employee.displayName || employee.email || 'Nhân viên');
-    setText('payroll-print-department', employee.department || 'Chưa cập nhật');
-    setText('payroll-print-month', `Tháng ${summary.month.slice(5)} năm ${summary.month.slice(0, 4)}`);
-    setText('payroll-print-total-salary', formatCurrency(summary.config.totalSalary));
-    setText('payroll-print-insurance-salary', formatCurrency(summary.config.insuranceSalary));
-    setText('payroll-print-work-days', summary.workDayEquivalent.toFixed(2));
-    setText('payroll-print-leave-days', summary.paidLeaveDays.toFixed(2));
-    setText('payroll-print-unpaid-leave-days', summary.unpaidLeaveDays.toFixed(2));
-    setText('payroll-print-overtime-hours', summary.overtimeHours.toFixed(2));
-    setText('payroll-print-work-pay', formatCurrency(summary.workPay));
-    setText('payroll-print-leave-pay', formatCurrency(summary.leavePay));
-    setText('payroll-print-overtime-pay', formatCurrency(summary.overtimePay));
-    setText('payroll-print-allowance', formatCurrency(summary.allowance));
-    setText('payroll-print-bonus', formatCurrency(summary.bonus));
-    setText('payroll-print-gross', formatCurrency(summary.grossPay));
-    setText('payroll-print-insurance', formatCurrency(summary.insurance));
-    setText('payroll-print-early-leave', formatCurrency(summary.earlyLeaveDeduction));
-    setText('payroll-print-advance', formatCurrency(summary.advance));
-    setText('payroll-print-tax', formatCurrency(summary.tax));
-    setText('payroll-print-late', formatCurrency(summary.lateDeduction));
-    setText('payroll-print-forgotten', formatCurrency(summary.forgottenDeduction));
-    setText('payroll-print-other', formatCurrency(summary.otherDeduction));
-    setText('payroll-print-net', formatCurrency(summary.netPay));
 }
 
 document.getElementById('employeeSearch').addEventListener('input', renderEmployees);
@@ -2788,7 +2470,6 @@ async function loadAttendance() {
                     <strong>Chưa có dữ liệu chấm công</strong>
                     <span>Hãy ghi nhận ngày công đầu tiên của bạn.</span>
                 </div>`;
-            await loadEmployeePayrollSummary(document.getElementById('reportMonth').value || todayStr.slice(0, 7));
             updateButtonState();
             updateMonthStats();
             renderCalendar();
@@ -2825,8 +2506,6 @@ async function loadAttendance() {
         if (migrationBatches.length) await Promise.all(migrationBatches);
 
         globalAttendanceData.sort((a, b) => b.date.localeCompare(a.date));
-        await loadEmployeePayrollSummary(document.getElementById('reportMonth').value || todayStr.slice(0, 7));
-
         if (todayExistingRecord) {
             const statusSelect = document.getElementById('status');
             if (typeof todayExistingRecord.status !== 'string' || !todayExistingRecord.status.includes('Nghỉ')) {
@@ -2876,41 +2555,31 @@ async function loadAttendance() {
 }
 
 function preparePrintData() {
-    let tableRows = '';
     const sortedData = [...getFilteredData()].sort((a, b) => a.date.localeCompare(b.date));
-
-    sortedData.forEach((item, index) => {
-        tableRows += `
-                    <tr style="border-bottom: 1px solid #cbd5e1;">
-                        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; text-align: center;">${index + 1}</td>
-                        <td style="padding: 6px 8px; border: 1px solid #cbd5e1;">${escapeHtml(item.date)}</td>
-                        <td style="padding: 6px 8px; border: 1px solid #cbd5e1;">${escapeHtml(item.status)}</td>
-                        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; text-align: center;">${escapeHtml(item.checkIn || '--:--')}</td>
-                        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; text-align: center;">${escapeHtml(item.checkOut || '--:--')}</td>
-                    </tr>
-                `;
-    });
-
-    document.getElementById('print-table-body').innerHTML = tableRows;
 
     const printDateRangeElem = document.getElementById('print-date-range');
     if (sortedData.length > 0) {
-        printDateRangeElem.textContent = `Thời gian báo cáo: Từ ngày ${sortedData[0].date} đến ngày ${sortedData[sortedData.length - 1].date}`;
+        printDateRangeElem.textContent = `Thời gian báo cáo: ${formatDisplayDate(sortedData[0].date)} – ${formatDisplayDate(sortedData[sortedData.length - 1].date)}`;
     } else {
         printDateRangeElem.textContent = 'Không có dữ liệu chấm công';
     }
 
     const summaryBox = document.getElementById('print-summary-box');
-    const stats = getReportStats();
+    const stats = getReportStats(sortedData);
     summaryBox.innerHTML = `
-                <div class="print-summary-card">Ngày công<strong>${stats.totalWorkDays}</strong></div>
+                <div class="print-summary-card">Ngày đi làm<strong>${stats.totalWorkDays}</strong></div>
                 <div class="print-summary-card">Ngày nghỉ<strong>${stats.leaveDetails.length}</strong></div>
-                <div class="print-summary-card">Thiếu giờ<strong>${stats.missingCheckLogs.length}</strong></div>
-                <div class="print-summary-card">Tổng giờ<strong>${stats.totalWorkMinutes ? (stats.totalWorkMinutes / 60).toFixed(1) : '0.0'}</strong></div>
+                <div class="print-summary-card">Ngày về sớm<strong>${stats.earlyLeaveDetails.length}</strong></div>
             `;
     document.getElementById('print-details').innerHTML = `
-                <p><b>Ngày nghỉ:</b> ${stats.leaveDetails.length ? stats.leaveDetails.map(escapeHtml).join(', ') : 'Không có'}</p>
-                <p><b>Ngày thiếu giờ:</b> ${stats.missingCheckLogs.length ? stats.missingCheckLogs.map(escapeHtml).join(', ') : 'Không có'}</p>
+                <section class="print-detail-group">
+                    <h3>Ngày nghỉ</h3>
+                    <p>${stats.leaveDetails.length ? stats.leaveDetails.map(escapeHtml).join('<br>') : 'Không có ngày nghỉ.'}</p>
+                </section>
+                <section class="print-detail-group">
+                    <h3>Ngày về sớm</h3>
+                    <p>${stats.earlyLeaveDetails.length ? stats.earlyLeaveDetails.map(escapeHtml).join('<br>') : 'Không có ngày về sớm.'}</p>
+                </section>
             `;
     document.getElementById('print-user-name').textContent =
         document.getElementById('userDisplayName').textContent || 'Người dùng';
@@ -2920,30 +2589,23 @@ function preparePrintData() {
 
 function getReportStats(data = getFilteredData()) {
     const leaveDetails = [];
-    const missingCheckLogs = [];
+    const earlyLeaveDetails = [];
     let totalWorkDays = 0;
-    let totalWorkMinutes = 0;
 
     data.forEach(item => {
-        const status = typeof item.status === 'string' ? item.status : 'Không xác định';
+        const status = getEffectiveStatus(item);
         const isLeave = status.includes('Nghỉ');
         if (isLeave) {
-            leaveDetails.push(`• ${item.date}: ${status}`);
+            leaveDetails.push(`${formatDisplayDate(item.date)}: ${status}`);
         } else {
             totalWorkDays++;
-            if (!item.checkIn || item.checkIn === 'Chưa chấm' || !item.checkOut || item.checkOut === 'Chưa chấm') {
-                missingCheckLogs.push(`• Ngày ${item.date} (Vào: ${item.checkIn || 'Thiếu'}, Ra: ${item.checkOut || 'Thiếu'})`);
-            } else {
-                const checkIn = parseTime(item.checkIn);
-                const checkOut = parseTime(item.checkOut);
-                if (checkIn !== null && checkOut !== null && checkOut >= checkIn) {
-                    totalWorkMinutes += checkOut - checkIn;
-                }
+            if (status.startsWith('Về sớm')) {
+                earlyLeaveDetails.push(`${formatDisplayDate(item.date)}: ${status} (${item.checkOut || 'Chưa chấm giờ ra'})`);
             }
         }
     });
 
-    return { totalWorkDays, leaveDetails, missingCheckLogs, totalWorkMinutes };
+    return { totalWorkDays, leaveDetails, earlyLeaveDetails };
 }
 
 window.openReportModal = function () {
@@ -2952,18 +2614,18 @@ window.openReportModal = function () {
         return;
     }
 
-    const { totalWorkDays, leaveDetails, missingCheckLogs } = getReportStats();
+    const { totalWorkDays, leaveDetails, earlyLeaveDetails } = getReportStats();
 
     let htmlContent = `
                 <div style="text-align: left; font-size: 0.95rem; line-height: 1.6;">
-                    <p><b>✨ Tổng số ngày công:</b> ${totalWorkDays} ngày</p>
+                    <p><b>✨ Ngày đi làm:</b> ${totalWorkDays} ngày</p>
                     <p><b>🏖️ Danh sách ngày nghỉ:</b></p>
                     <div style="background: #f1f5f9; padding: 8px 12px; border-radius: 8px; margin-bottom: 8px; max-height: 100px; overflow-y: auto;">
                         ${leaveDetails.length > 0 ? leaveDetails.map(escapeHtml).join('<br>') : 'Không có ngày nghỉ nào.'}
                     </div>
-                    <p><b>⚠️ Thiếu giờ (Vào/Ra):</b></p>
+                    <p><b>⏰ Danh sách ngày về sớm:</b></p>
                     <div style="background: #fef2f2; color: #b91c1c; padding: 8px 12px; border-radius: 8px; max-height: 100px; overflow-y: auto;">
-                        ${missingCheckLogs.length > 0 ? missingCheckLogs.map(escapeHtml).join('<br>') : 'Tuyệt vời! Không có ngày nào bị thiếu giờ.'}
+                        ${earlyLeaveDetails.length > 0 ? earlyLeaveDetails.map(escapeHtml).join('<br>') : 'Không có ngày về sớm.'}
                     </div>
                 </div>
             `;

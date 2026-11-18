@@ -418,27 +418,15 @@
                 <div class="month-stats" id="monthStats">
                     <div class="month-stat">
                         <strong id="statWorkDays">0</strong>
-                        <span>Ngày công</span>
+                        <span>Ngày đi làm</span>
                     </div>
                     <div class="month-stat">
                         <strong id="statLeaveDays">0</strong>
                         <span>Ngày nghỉ</span>
                     </div>
                     <div class="month-stat">
-                        <strong id="statLateDays">0</strong>
-                        <span>Đi trễ</span>
-                    </div>
-                    <div class="month-stat">
-                        <strong id="statMissingDays">0</strong>
-                        <span>Thiếu giờ</span>
-                    </div>
-                    <div class="month-stat is-overtime">
-                        <strong id="statOvertimeHours">0</strong>
-                        <span>Giờ tăng ca duyệt</span>
-                    </div>
-                    <div class="month-stat is-payroll">
-                        <strong id="statOvertimePay">0 đ</strong>
-                        <span>Tiền tăng ca</span>
+                        <strong id="statEarlyLeaveDays">0</strong>
+                        <span>Ngày về sớm</span>
                     </div>
                 </div>
 
@@ -585,7 +573,7 @@
     </nav>
 
     <div id="print-section">
-        <h2>BÁO CÁO CHI TIẾT NGÀY CÔNG</h2>
+        <h2>BÁO CÁO THỐNG KÊ NGÀY CÔNG</h2>
         <div class="print-meta">
             <span id="print-user-name"></span>
             <span id="print-created-at"></span>
@@ -593,116 +581,6 @@
         <p id="print-date-range"></p>
         <div id="print-summary-box" class="print-summary"></div>
         <div id="print-details"></div>
-        <h3>Chi tiết lịch sử chấm công</h3>
-        <table>
-            <thead>
-                <tr>
-                    <th>STT</th>
-                    <th>Ngày</th>
-                    <th>Trạng thái</th>
-                    <th>Giờ vào</th>
-                    <th>Giờ ra</th>
-                </tr>
-            </thead>
-            <tbody id="print-table-body"></tbody>
-            <tfoot>
-                <tr>
-                    <td colspan="5">Hết báo cáo</td>
-                </tr>
-            </tfoot>
-        </table>
-    </div>
-
-    <div id="payroll-print-section">
-        <header class="payroll-print-header">
-            <h1>PHIẾU LƯƠNG</h1>
-            <h2 id="payroll-print-month"></h2>
-        </header>
-        <table class="payroll-print-table payroll-print-profile">
-            <tr>
-                <th>Họ và tên</th>
-                <td id="payroll-print-name"></td>
-                <th>Phòng ban/Bộ phận</th>
-                <td id="payroll-print-department"></td>
-            </tr>
-            <tr>
-                <th>Tổng lương</th>
-                <td id="payroll-print-total-salary"></td>
-                <th>Phụ cấp</th>
-                <td id="payroll-print-allowance"></td>
-            </tr>
-            <tr>
-                <th>Lương BHXH</th>
-                <td id="payroll-print-insurance-salary"></td>
-                <th>Thực nhận</th>
-                <td id="payroll-print-net" class="payroll-print-highlight"></td>
-            </tr>
-        </table>
-        <table class="payroll-print-table">
-            <thead>
-                <tr>
-                    <th colspan="2">I. Chấm công</th>
-                    <th colspan="2">II. Các khoản phải trả NLĐ</th>
-                    <th colspan="2">III. Các khoản phải thu NLĐ</th>
-                </tr>
-            </thead>
-            <tbody>
-                <tr>
-                    <th>Ngày công</th>
-                    <td id="payroll-print-work-days"></td>
-                    <th>Lương ngày công</th>
-                    <td id="payroll-print-work-pay"></td>
-                    <th>Nộp BHXH</th>
-                    <td id="payroll-print-insurance"></td>
-                </tr>
-                <tr>
-                    <th>Giờ tăng ca</th>
-                    <td id="payroll-print-overtime-hours"></td>
-                    <th>Lương tăng ca</th>
-                    <td id="payroll-print-overtime-pay"></td>
-                    <th>Ứng lương</th>
-                    <td id="payroll-print-advance"></td>
-                </tr>
-                <tr>
-                    <th>Nghỉ phép có lương</th>
-                    <td id="payroll-print-leave-days"></td>
-                    <th>Tổng tiền phép có lương</th>
-                    <td id="payroll-print-leave-pay"></td>
-                    <th>Quên chấm công</th>
-                    <td id="payroll-print-forgotten"></td>
-                </tr>
-                <tr>
-                    <th>Nghỉ vượt phép</th>
-                    <td id="payroll-print-unpaid-leave-days"></td>
-                    <th>Khấu trừ về sớm</th>
-                    <td id="payroll-print-early-leave"></td>
-                    <th>Đi trễ</th>
-                    <td id="payroll-print-late"></td>
-                </tr>
-                <tr>
-                    <th>Phụ cấp</th>
-                    <td id="payroll-print-allowance"></td>
-                    <th>Thưởng</th>
-                    <td id="payroll-print-bonus"></td>
-                    <th></th>
-                    <td></td>
-                </tr>
-                <tr>
-                    <th></th>
-                    <td></td>
-                    <th>Tổng thu nhập</th>
-                    <td id="payroll-print-gross"></td>
-                    <th>Thuế TNCN</th>
-                    <td id="payroll-print-tax"></td>
-                </tr>
-                <tr>
-                    <th colspan="4"></th>
-                    <th>Khấu trừ khác</th>
-                    <td id="payroll-print-other"></td>
-                </tr>
-            </tbody>
-        </table>
-        <p class="payroll-print-footer">Phiếu lương được lập từ dữ liệu chấm công đã được quản trị viên phê duyệt.</p>
     </div>
 
     <!-- Modal Xem Ảnh Chung -->
