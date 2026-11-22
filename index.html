@@ -17,12 +17,6 @@
 </head>
 
 <body>
-    <div id="pageLoader" class="page-loader" role="status" aria-live="polite" aria-label="Đang tải">
-        <div class="loader-mark" aria-hidden="true"><span></span><span></span><span></span></div>
-        <strong id="pageLoaderText">Đang load chờ xíu...</strong>
-        <span>Vui lòng chờ trong giây lát</span>
-    </div>
-
     <section id="authScreen" class="auth-shell">
         <div class="auth-aside">
             <div class="brand brand-light">
@@ -54,6 +48,10 @@
                 <span class="eyebrow">CHÀO MỪNG TRỞ LẠI</span>
                 <h2>Đăng nhập tài khoản</h2>
                 <p id="authDescription">Sử dụng tài khoản được cấp để xem dữ liệu cá nhân.</p>
+            </div>
+            <div id="authSessionStatus" class="inline-loading-status" role="status" aria-live="polite">
+                <span class="inline-loading-spinner" aria-hidden="true"></span>
+                <span id="authSessionStatusText">Đang kiểm tra phiên đăng nhập...</span>
             </div>
             <div class="login-mode" role="tablist" aria-label="Loại tài khoản">
                 <span class="login-mode-indicator" aria-hidden="true"></span>

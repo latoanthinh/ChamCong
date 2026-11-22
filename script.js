@@ -32,24 +32,23 @@ let attendanceSchedules = {};
 let holidaySchedules = {};
 let blockedLoginMessage = '';
 
-const pageLoader = document.getElementById('pageLoader');
-const pageLoaderText = document.getElementById('pageLoaderText');
+const authSessionStatus = document.getElementById('authSessionStatus');
+const authSessionStatusText = document.getElementById('authSessionStatusText');
 
-function showPageLoader(message = 'Đang tải dữ liệu...') {
-    pageLoaderText.textContent = message;
-    pageLoader.classList.remove('is-hidden');
-}
-
-function hidePageLoader() {
-    pageLoader.classList.add('is-hidden');
+function setAuthSessionStatus(message) {
+    authSessionStatusText.textContent = message;
+    authSessionStatus.classList.toggle('hidden', !message);
 }
 
 function createAttendanceSkeleton() {
-    return Array.from({ length: 3 }, () => `
-                <div class="skeleton-item" aria-hidden="true">
-                    <div>
-                        <div class="skeleton-line wide"></div>
-                        <div class="skeleton-line short"></div>
+    return Array.from({ length: 4 }, () => `
+                <div class="item skeleton-item" aria-hidden="true">
+                    <div class="skeleton-item-copy">
+                        <div class="skeleton-line skeleton-date"></div>
+                        <div class="skeleton-item-times">
+                            <div class="skeleton-line skeleton-time"></div>
+                            <div class="skeleton-line skeleton-time"></div>
+                        </div>
                     </div>
                     <div class="skeleton-pill"></div>
                 </div>
@@ -58,14 +57,77 @@ function createAttendanceSkeleton() {
 
 function createEmployeeSkeleton() {
     return Array.from({ length: 3 }, () => `
-                <div class="employee-row" aria-hidden="true">
-                    <div>
-                        <div class="skeleton-line wide"></div>
-                        <div class="skeleton-line short"></div>
+                <div class="employee-row employee-row-skeleton" aria-hidden="true">
+                    <div class="employee-skeleton-info">
+                        <span class="skeleton-avatar"></span>
+                        <div class="employee-skeleton-copy">
+                            <div class="skeleton-line wide"></div>
+                            <div class="skeleton-line short"></div>
+                        </div>
                     </div>
-                    <div class="skeleton-pill"></div>
+                    <div class="employee-skeleton-actions">
+                        <span class="skeleton-action"></span>
+                        <span class="skeleton-action"></span>
+                    </div>
                 </div>
             `).join('');
+}
+
+function createCalendarSkeleton() {
+    return Array.from({ length: 35 }, () => `
+        <span class="calendar-cell skeleton-calendar-cell" aria-hidden="true"></span>
+    `).join('');
+}
+
+function createDashboardListSkeleton() {
+    return Array.from({ length: 3 }, () => `
+        <div class="dashboard-skeleton-row">
+            <span class="dashboard-skeleton-avatar"></span>
+            <span class="dashboard-skeleton-copy">
+                <i></i>
+                <i></i>
+            </span>
+            <span class="dashboard-skeleton-mark"></span>
+        </div>
+    `).join('');
+}
+
+function setAdminDashboardLoading(isLoading) {
+    const dashboard = document.getElementById('adminDashboard');
+    if (!dashboard) return;
+
+    dashboard.classList.toggle('is-loading', isLoading);
+    if (isLoading) {
+        dashboard.setAttribute('aria-busy', 'true');
+    } else {
+        dashboard.removeAttribute('aria-busy');
+    }
+
+    dashboard.querySelectorAll('.dashboard-skeleton-overlay').forEach(overlay => overlay.remove());
+    if (!isLoading) return;
+
+    const addOverlay = (target, type, content) => {
+        if (!target) return;
+        const overlay = document.createElement('div');
+        overlay.className = `dashboard-skeleton-overlay ${type}`;
+        overlay.setAttribute('aria-hidden', 'true');
+        overlay.innerHTML = content;
+        target.appendChild(overlay);
+    };
+
+    const chartHeights = [32, 54, 41, 72, 48, 86, 58, 68, 38, 77, 51, 91, 43, 63, 35, 74, 56, 82];
+    addOverlay(
+        document.getElementById('attendanceChart'),
+        'is-chart',
+        chartHeights.map(height => `<span style="--skeleton-height:${height}%"></span>`).join('')
+    );
+    addOverlay(
+        document.querySelector('.status-chart-wrap'),
+        'is-status',
+        `<span class="dashboard-skeleton-donut"></span><span class="dashboard-skeleton-legend">${Array.from({ length: 4 }, () => '<i></i>').join('')}</span>`
+    );
+    addOverlay(document.getElementById('todayAttentionList'), 'is-list', createDashboardListSkeleton());
+    addOverlay(document.getElementById('employeeLeaderboard'), 'is-list', createDashboardListSkeleton());
 }
 
 function showAuthError(error) {
@@ -1593,8 +1655,11 @@ function renderEmployees() {
 
 async function loadEmployees() {
     const list = document.getElementById('employeeList');
-    showPageLoader('Đang tải danh sách nhân viên...');
+    const summary = document.querySelector('.admin-summary');
     list.setAttribute('aria-busy', 'true');
+    summary.classList.add('is-loading');
+    summary.setAttribute('aria-busy', 'true');
+    setAdminDashboardLoading(true);
     list.innerHTML = createEmployeeSkeleton();
     try {
         const snapshot = await getDocs(collection(db, 'users'));
@@ -1638,7 +1703,9 @@ async function loadEmployees() {
         list.innerHTML = '<p style="color:var(--danger);">Không thể tải danh sách nhân viên. Hãy kiểm tra Firestore Rules.</p>';
     } finally {
         list.removeAttribute('aria-busy');
-        hidePageLoader();
+        summary.classList.remove('is-loading');
+        summary.removeAttribute('aria-busy');
+        setAdminDashboardLoading(false);
     }
 }
 
@@ -2452,9 +2519,14 @@ window.saveAttendance = async function () {
 
 async function loadAttendance() {
     const listDiv = document.getElementById('attendanceList');
-    showPageLoader('Đang tải lịch sử chấm công...');
+    const monthStats = document.getElementById('monthStats');
+    const calendarGrid = document.getElementById('calendarGrid');
     listDiv.setAttribute('aria-busy', 'true');
+    monthStats.classList.add('is-loading');
+    monthStats.setAttribute('aria-busy', 'true');
+    calendarGrid.setAttribute('aria-busy', 'true');
     listDiv.innerHTML = createAttendanceSkeleton();
+    calendarGrid.innerHTML = createCalendarSkeleton();
 
     try {
         await syncExpiredAttendanceStatus();
@@ -2547,10 +2619,13 @@ async function loadAttendance() {
                     <strong>Không thể tải dữ liệu</strong>
                     <span>Vui lòng kiểm tra kết nối và thử lại.</span>
                 </div>`;
+            renderCalendar();
         }
     } finally {
         listDiv.removeAttribute('aria-busy');
-        hidePageLoader();
+        monthStats.classList.remove('is-loading');
+        monthStats.removeAttribute('aria-busy');
+        calendarGrid.removeAttribute('aria-busy');
     }
 }
 
@@ -2658,8 +2733,12 @@ window.resetTodayRecord = async function () {
         cancelButtonText: 'Hủy'
     }).then(async (result) => {
         if (result.isConfirmed) {
+            const resetButton = document.getElementById('resetTodayBtn');
+            if (resetButton) {
+                resetButton.disabled = true;
+                resetButton.textContent = 'Đang xóa...';
+            }
             try {
-                showPageLoader('Xóa record hôm nay...');
                 const todayDocRef = doc(getUserAttendanceCollection(), todayStr);
                 await deleteDoc(todayDocRef);
 
@@ -2685,12 +2764,15 @@ window.resetTodayRecord = async function () {
                 renderCalendar();
                 preparePrintData();
 
-                hidePageLoader();
                 Swal.fire('Thành công!', 'Record hôm nay đã bị xóa. Bạn có thể chấm lại.', 'success');
             } catch (e) {
                 console.error(e);
-                hidePageLoader();
                 Swal.fire('Lỗi', 'Không thể xóa record.', 'error');
+            } finally {
+                if (resetButton) {
+                    resetButton.disabled = false;
+                    resetButton.textContent = 'Xóa bản ghi';
+                }
             }
         }
     });
@@ -2934,7 +3016,7 @@ mobileNavLinks.forEach(link => {
 window.addEventListener('resize', animateMobileNavIndicator);
 
 onAuthStateChanged(auth, async (user) => {
-    showPageLoader(user ? 'Đang tải dữ liệu tài khoản...' : 'Đang kiểm tra phiên đăng nhập...');
+    setAuthSessionStatus(user ? 'Đang tải dữ liệu tài khoản...' : 'Đang kiểm tra phiên đăng nhập...');
     currentUser = user;
     if (!user) {
         stopWeatherUpdates();
@@ -2950,7 +3032,7 @@ onAuthStateChanged(auth, async (user) => {
         authScreen.classList.remove('hidden');
         appScreen.classList.add('hidden');
         attendanceCollection = null;
-        hidePageLoader();
+        setAuthSessionStatus('');
         return;
     }
 
@@ -2963,6 +3045,7 @@ onAuthStateChanged(auth, async (user) => {
             await signOut(auth);
             return;
         }
+        setAuthSessionStatus('');
         authScreen.classList.add('hidden');
         appScreen.classList.remove('hidden');
         const isAdmin = user.email?.toLowerCase() === adminEmail;
@@ -2995,8 +3078,7 @@ onAuthStateChanged(auth, async (user) => {
         appScreen.classList.add('hidden');
         authScreen.classList.remove('hidden');
         authError.textContent = 'Không thể tải dữ liệu tài khoản. Vui lòng thử lại.';
-    } finally {
-        hidePageLoader();
+        setAuthSessionStatus('');
     }
     /**
  * Khởi tạo tính năng xem ảnh dạng Modal
