@@ -860,12 +860,35 @@ input[readonly] {
     box-shadow: var(--shadow-sm);
 }
 
-.weather-section {
+.daily-overview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 340px);
+    align-items: center;
+    gap: 22px;
+    margin-bottom: 22px;
+}
+
+.employee-today-summary {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+}
+
+.employee-today-summary .today-status-card {
+    margin-bottom: 0;
+}
+
+.employee-today-summary .today-schedule-note {
+    margin: 0;
+}
+
+.daily-overview .weather-section {
     display: flex;
     flex-direction: column;
     align-items: center;
     width: min(340px, 100%);
-    margin: 0 0 18px auto;
+    justify-self: end;
+    margin: 0;
 }
 
 .u094 {
@@ -2979,6 +3002,15 @@ input[readonly] {
 }
 
 @media (max-width: 900px) {
+    .daily-overview {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 14px;
+    }
+
+    .daily-overview .weather-section {
+        justify-self: center;
+    }
+
     .workspace-layout {
         grid-template-columns: 1fr;
     }
@@ -3004,11 +3036,6 @@ input[readonly] {
 @media (max-width: 650px), (hover: none) and (pointer: coarse) {
     .auth-shell {
         display: block;
-    }
-
-    .weather-section {
-        margin-right: auto;
-        margin-left: auto;
     }
 
     .auth-aside {

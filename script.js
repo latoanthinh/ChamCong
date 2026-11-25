@@ -657,10 +657,11 @@ function updateTodayStatusCard() {
 
 function updateMonthStats() {
     const month = document.getElementById('reportMonth')?.value || todayStr.slice(0, 7);
-    const monthData = globalAttendanceData.filter(item => item?.date?.startsWith(month));
+    const monthData = getAttendanceHistoryData().filter(item => item.date.startsWith(month));
     let work = 0;
     let leave = 0;
     let earlyLeave = 0;
+    let earlyLeaveMinutes = 0;
 
     monthData.forEach(item => {
         const status = getEffectiveStatus(item);
@@ -668,7 +669,10 @@ function updateMonthStats() {
             leave += 1;
         } else {
             work += 1;
-            if (status.startsWith('Về sớm')) earlyLeave += 1;
+            if (status.startsWith('Về sớm')) {
+                earlyLeave += 1;
+                earlyLeaveMinutes += getEarlyLeaveMinutes(item);
+            }
         }
     });
 
@@ -679,6 +683,9 @@ function updateMonthStats() {
     setStat('statWorkDays', work);
     setStat('statLeaveDays', leave);
     setStat('statEarlyLeaveDays', earlyLeave);
+    const durationHours = Math.floor(earlyLeaveMinutes / 60);
+    const durationMinutes = earlyLeaveMinutes % 60;
+    setStat('statEarlyLeaveDuration', `${durationHours} giờ${durationMinutes ? ` ${durationMinutes} phút` : ''}`);
 }
 
 function updateLiveClock() {
@@ -1417,6 +1424,15 @@ function getEarlyLeaveText(diffMinutes) {
     return `${hours} giờ ${minutes} phút`;
 }
 
+function getEarlyLeaveMinutes(record) {
+    if (!getEffectiveStatus(record).startsWith('Về sớm')) return 0;
+    const checkOutMinutes = parseTime(record.checkOut);
+    if (checkOutMinutes === null) return 0;
+    const schedule = getAttendanceSchedule(record.date);
+    const expectedCheckOut = schedule ? parseTime(schedule.checkOutTime) : (18 * 60) + 30;
+    return Math.max(expectedCheckOut - checkOutMinutes, 0);
+}
+
 function normalizeEarlyLeaveRecord(record, schedules = attendanceSchedules) {
     const originalStatus = String(record?.status || '');
     if (!record || originalStatus.includes('Nghỉ')
@@ -1446,10 +1462,28 @@ function normalizeEarlyLeaveRecord(record, schedules = attendanceSchedules) {
     return { record: normalizedRecord, changed };
 }
 
+function getAttendanceHistoryData() {
+    const recordedDates = new Set(globalAttendanceData.map(item => item?.date).filter(Boolean));
+    const scheduledLeaveRecords = Object.entries(holidaySchedules || {})
+        .filter(([date, name]) => /^\d{4}-\d{2}-\d{2}$/.test(date)
+            && typeof name === 'string'
+            && name.trim()
+            && !recordedDates.has(date))
+        .map(([date, name]) => ({
+            date,
+            status: `Nghỉ · ${name.trim()}`,
+            checkIn: 'Nghỉ',
+            checkOut: 'Nghỉ'
+        }));
+
+    return [...globalAttendanceData, ...scheduledLeaveRecords]
+        .sort((a, b) => b.date.localeCompare(a.date));
+}
+
 function getFilteredData() {
     const month = document.getElementById('reportMonth').value;
     const status = document.getElementById('reportStatus').value;
-    return globalAttendanceData.filter(item => {
+    return getAttendanceHistoryData().filter(item => {
         if (!item || typeof item.date !== 'string') return false;
         const itemStatus = getEffectiveStatus(item);
         const matchesMonth = !month || item.date.startsWith(month);
@@ -2503,7 +2537,7 @@ window.saveAttendance = async function () {
             icon: isLeaveStatus ? 'info' : (finalStatus === 'Đi trễ' ? 'warning' : 'success'),
             title: `Ghi nhận thành công!`,
             text: `Trạng thái: ${finalStatus.toUpperCase()}`,
-            timer: 1800,
+            timer: 1000,
             showConfirmButton: false
         });
 
@@ -2537,13 +2571,8 @@ async function loadAttendance() {
         todayExistingRecord = null;
 
         if (querySnapshot.empty) {
-            listDiv.innerHTML = `
-                <div class="empty-state">
-                    <strong>Chưa có dữ liệu chấm công</strong>
-                    <span>Hãy ghi nhận ngày công đầu tiên của bạn.</span>
-                </div>`;
+            renderAttendanceList();
             updateButtonState();
-            updateMonthStats();
             renderCalendar();
             return;
         }
@@ -2910,7 +2939,10 @@ document.getElementById('status').addEventListener('change', window.updateButton
 
 const mobileBottomNav = document.getElementById('mobileBottomNav');
 const mobileNavLinks = [...mobileBottomNav.querySelectorAll('[data-nav-target]')];
-let mobileNavObserver = null;
+let mobileNavScrollHandler = null;
+let mobileNavResizeHandler = null;
+let mobileNavScrollTimer = 0;
+let mobileNavScrollLocked = false;
 let mobileNavX = 0;
 let mobileNavVelocity = 0;
 let mobileNavTarget = 0;
@@ -2959,6 +2991,49 @@ function setActiveMobileNavLink(activeLink) {
     animateMobileNavIndicator();
 }
 
+function updateMobileNavFromScroll() {
+    const visibleLinks = mobileNavLinks.filter(link => !link.classList.contains('hidden'));
+    if (!visibleLinks.length) return;
+
+    const isAtPageEnd = window.scrollY > 2 && window.scrollY + window.innerHeight
+        >= document.documentElement.scrollHeight - 2;
+    let activeLink = isAtPageEnd ? visibleLinks[visibleLinks.length - 1] : visibleLinks[0];
+    if (!isAtPageEnd) {
+        const activationLine = window.innerHeight * 0.3;
+        visibleLinks.forEach(link => {
+            const target = document.getElementById(link.dataset.navTarget);
+            if (target && target.getBoundingClientRect().top <= activationLine) {
+                activeLink = link;
+            }
+        });
+    }
+
+    setActiveMobileNavLink(activeLink);
+}
+
+function scheduleMobileNavUpdate(delay = 90) {
+    window.clearTimeout(mobileNavScrollTimer);
+    mobileNavScrollTimer = window.setTimeout(() => {
+        mobileNavScrollTimer = 0;
+        mobileNavScrollLocked = false;
+        updateMobileNavFromScroll();
+    }, delay);
+}
+
+function cleanupMobileNavScrollTracking() {
+    if (mobileNavScrollHandler) {
+        window.removeEventListener('scroll', mobileNavScrollHandler);
+        mobileNavScrollHandler = null;
+    }
+    if (mobileNavResizeHandler) {
+        window.removeEventListener('resize', mobileNavResizeHandler);
+        mobileNavResizeHandler = null;
+    }
+    window.clearTimeout(mobileNavScrollTimer);
+    mobileNavScrollTimer = 0;
+    mobileNavScrollLocked = false;
+}
+
 function configureMobileBottomNav(isAdmin) {
     const role = isAdmin ? 'admin' : 'employee';
     const visibleLinks = mobileNavLinks.filter(link => {
@@ -2969,23 +3044,12 @@ function configureMobileBottomNav(isAdmin) {
     });
     mobileBottomNav.classList.remove('hidden');
     setActiveMobileNavLink(visibleLinks[0]);
-    mobileNavObserver?.disconnect();
-
-    if ('IntersectionObserver' in window) {
-        mobileNavObserver = new IntersectionObserver(entries => {
-            const visibleEntry = entries
-                .filter(entry => entry.isIntersecting)
-                .sort((first, second) => first.boundingClientRect.top - second.boundingClientRect.top)[0];
-            if (visibleEntry) {
-                const activeLink = visibleLinks.find(link => link.dataset.navTarget === visibleEntry.target.id);
-                if (activeLink) setActiveMobileNavLink(activeLink);
-            }
-        }, { rootMargin: '0px 0px -65% 0px', threshold: 0 });
-        visibleLinks.forEach(link => {
-            const target = document.getElementById(link.dataset.navTarget);
-            if (target) mobileNavObserver.observe(target);
-        });
-    }
+    cleanupMobileNavScrollTracking();
+    mobileNavScrollHandler = () => scheduleMobileNavUpdate(mobileNavScrollLocked ? 180 : 90);
+    mobileNavResizeHandler = () => scheduleMobileNavUpdate();
+    window.addEventListener('scroll', mobileNavScrollHandler, { passive: true });
+    window.addEventListener('resize', mobileNavResizeHandler);
+    updateMobileNavFromScroll();
 }
 
 mobileNavLinks.forEach(link => {
@@ -2993,11 +3057,13 @@ mobileNavLinks.forEach(link => {
         event.preventDefault();
         const target = document.getElementById(link.dataset.navTarget);
         if (!target) return;
+        mobileNavScrollLocked = true;
         setActiveMobileNavLink(link);
         target.scrollIntoView({
             behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
             block: 'start'
         });
+        scheduleMobileNavUpdate(180);
     });
 
     link.addEventListener('keydown', event => {
@@ -3023,7 +3089,7 @@ onAuthStateChanged(auth, async (user) => {
         profileEditorModal.classList.add('hidden');
         updateUserAvatar('U', '');
         mobileBottomNav.classList.add('hidden');
-        mobileNavObserver?.disconnect();
+        cleanupMobileNavScrollTracking();
         resetLoginForm();
         if (blockedLoginMessage) {
             authError.textContent = blockedLoginMessage;
@@ -3051,6 +3117,7 @@ onAuthStateChanged(auth, async (user) => {
         const isAdmin = user.email?.toLowerCase() === adminEmail;
         configureMobileBottomNav(isAdmin);
         document.getElementById('adminPanel').classList.toggle('hidden', !isAdmin);
+        document.getElementById('employeeTodaySummary').classList.toggle('hidden', isAdmin);
         document.getElementById('employeeWorkspace').classList.toggle('hidden', isAdmin);
         document.getElementById('appTitle').textContent = isAdmin ? 'Bảng quản lý nhân viên' : 'Sổ chấm công cá nhân';
         attendanceSchedules = profile.attendanceSchedules || {};
@@ -3074,7 +3141,7 @@ onAuthStateChanged(auth, async (user) => {
         console.error(error);
         stopWeatherUpdates();
         mobileBottomNav.classList.add('hidden');
-        mobileNavObserver?.disconnect();
+        cleanupMobileNavScrollTracking();
         appScreen.classList.add('hidden');
         authScreen.classList.remove('hidden');
         authError.textContent = 'Không thể tải dữ liệu tài khoản. Vui lòng thử lại.';
