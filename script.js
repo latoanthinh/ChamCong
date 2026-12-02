@@ -1,6 +1,9 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
 import { getFirestore, collection, getDocs, getDoc, setDoc, doc, query, orderBy, writeBatch, serverTimestamp, deleteDoc, deleteField } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, deleteUser, signOut, setPersistence, browserLocalPersistence, browserSessionPersistence } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+import { escapeHtml, formatDisplayDate, getEarlyLeaveText, parseTime } from "./components/attendance-utils.js";
+import { configureMobileBottomNav, cleanupMobileNavScrollTracking } from "./components/mobile-bottom-nav.js";
+import { initImageViewer } from "./components/image-viewer.js";
 
 const firebaseConfig = {
     apiKey: "AIzaSyCj1poSyx9DNXgeA27BP4-M-F1KV5ETFRI",
@@ -594,12 +597,6 @@ profileEditorModal.addEventListener('keydown', event => {
     }
 });
 
-function formatDisplayDate(dateStr) {
-    if (!dateStr || dateStr.length < 10) return dateStr || '';
-    const [year, month, day] = dateStr.split('-');
-    return `${day}/${month}/${year}`;
-}
-
 function updateTodayStatusCard() {
     const card = document.getElementById('todayStatusCard');
     const label = document.getElementById('todayStatusLabel');
@@ -723,6 +720,10 @@ let selectedWeatherHour = 0;
 let weatherRequestId = 0;
 let weatherController = null;
 let weatherRefreshTimer = null;
+const WEATHER_CACHE_KEY = 'workday-weather-v1';
+const WEATHER_POSITION_CACHE_KEY = 'workday-weather-position-v1';
+const WEATHER_CACHE_TTL_MS = 15 * 60 * 1000;
+const WEATHER_POSITION_TTL_MS = 30 * 60 * 1000;
 
 const weatherConditions = {
     0: ['Trời quang', 'sun'],
@@ -919,40 +920,89 @@ function createWeatherHourLabels() {
     });
 }
 
+function readWeatherCache() {
+    try {
+        const cached = JSON.parse(localStorage.getItem(WEATHER_CACHE_KEY));
+        if (!cached?.data || !cached?.savedAt || Date.now() - cached.savedAt > WEATHER_CACHE_TTL_MS) return null;
+        if (!cached.data.current?.time || !cached.data.hourly?.time?.length
+            || !cached.data.daily?.temperature_2m_max?.[0] && cached.data.daily?.temperature_2m_max?.[0] !== 0) return null;
+        return cached.data;
+    } catch {
+        return null;
+    }
+}
+
+function readWeatherPositionCache() {
+    try {
+        const cached = JSON.parse(localStorage.getItem(WEATHER_POSITION_CACHE_KEY));
+        if (!cached?.latitude || !cached?.longitude || !cached?.savedAt
+            || Date.now() - cached.savedAt > WEATHER_POSITION_TTL_MS) return null;
+        return { latitude: cached.latitude, longitude: cached.longitude };
+    } catch {
+        return null;
+    }
+}
+
+function applyWeatherData(data) {
+    weatherData = data;
+    localStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify({
+        data,
+        savedAt: Date.now()
+    }));
+    applyWeatherData(data);
+}
+
 async function loadWeather() {
     const requestId = ++weatherRequestId;
     weatherController?.abort();
     weatherController = new AbortController();
+    let fetchTimeout = null;
     weatherRefreshBtn.disabled = true;
     weatherTimeline.setAttribute('aria-disabled', String(!weatherData));
-    setWeatherStatus('Đang xác định vị trí và tải dự báo...');
+    setWeatherStatus(weatherData ? 'Đang làm mới dự báo thời tiết...' : 'Đang tải dự báo thời tiết...');
+
+    const cachedData = readWeatherCache();
+    if (cachedData && requestId === weatherRequestId) {
+        applyWeatherData(cachedData);
+        setWeatherStatus('Hiển thị thời tiết đã lưu · Đang kiểm tra bản mới...');
+    }
 
     try {
-        if (!navigator.geolocation) {
-            throw new Error('Cần mở trang bằng HTTPS và bật quyền vị trí trong trình duyệt.');
-        }
-        const position = await new Promise((resolve, reject) => {
-            navigator.geolocation.getCurrentPosition(resolve, reject, {
-                enableHighAccuracy: true,
-                timeout: 15000,
-                maximumAge: 300000
+        let position = readWeatherPositionCache();
+        if (!position) {
+            if (!navigator.geolocation) {
+                throw new Error('Cần mở trang bằng HTTPS và bật quyền vị trí trong trình duyệt.');
+            }
+            position = await new Promise((resolve, reject) => {
+                navigator.geolocation.getCurrentPosition(resolve, reject, {
+                    enableHighAccuracy: false,
+                    timeout: 8000,
+                    maximumAge: WEATHER_POSITION_TTL_MS
+                });
             });
-        });
+            position = { latitude: position.coords.latitude, longitude: position.coords.longitude };
+            localStorage.setItem(WEATHER_POSITION_CACHE_KEY, JSON.stringify({
+                ...position,
+                savedAt: Date.now()
+            }));
+        }
         if (requestId !== weatherRequestId) return;
 
         const params = new URLSearchParams({
-            latitude: String(position.coords.latitude),
-            longitude: String(position.coords.longitude),
+            latitude: String(position.latitude),
+            longitude: String(position.longitude),
             current: 'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,wind_speed_10m',
             hourly: 'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation_probability,weather_code,cloud_cover,wind_speed_10m',
             daily: 'temperature_2m_max,temperature_2m_min,sunrise,sunset',
             timezone: 'auto',
-            forecast_days: '1',
-            models: 'best_match'
+            forecast_days: '1'
         });
+        fetchTimeout = window.setTimeout(() => weatherController?.abort(), 10000);
         const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`, {
             signal: weatherController.signal
         });
+        window.clearTimeout(fetchTimeout);
+        fetchTimeout = null;
         if (!response.ok) throw new Error(`Open-Meteo trả về lỗi HTTP ${response.status}.`);
         const data = await response.json();
         if (requestId !== weatherRequestId) return;
@@ -986,6 +1036,7 @@ async function loadWeather() {
                 : error.message || 'Không thể tải dữ liệu thời tiết. Hãy thử lại.';
         setWeatherStatus(message, true);
     } finally {
+        if (fetchTimeout) window.clearTimeout(fetchTimeout);
         if (requestId === weatherRequestId) weatherRefreshBtn.disabled = false;
     }
 }
@@ -1058,12 +1109,6 @@ function getAttendanceSchedule(date) {
     const schedule = attendanceSchedules?.[date];
     if (!schedule || parseTime(schedule.checkInTime) === null || parseTime(schedule.checkOutTime) === null) return null;
     return schedule;
-}
-
-function escapeHtml(value) {
-    return String(value ?? '').replace(/[&<>"']/g, character => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    }[character]));
 }
 
 function getTodayKey() {
@@ -1352,11 +1397,6 @@ function hasMissingTime(item) {
     return !item.checkIn || item.checkIn === 'Chưa chấm' || !item.checkOut || item.checkOut === 'Chưa chấm';
 }
 
-function parseTime(value) {
-    const match = typeof value === 'string' ? value.match(/^(\d{1,2}):(\d{2})/) : null;
-    return match ? Number(match[1]) * 60 + Number(match[2]) : null;
-}
-
 function getCurrentVietnamMinutes() {
     const vietnamParts = new Intl.DateTimeFormat('en-GB', {
         timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hour12: false
@@ -1414,14 +1454,6 @@ function roundCheckOutTime(totalMinutes) {
         minutes: roundedMinutes,
         text: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
     };
-}
-
-function getEarlyLeaveText(diffMinutes) {
-    const hours = Math.floor(diffMinutes / 60);
-    const minutes = diffMinutes % 60;
-    if (!hours) return `${minutes} phút`;
-    if (!minutes) return `${hours} giờ`;
-    return `${hours} giờ ${minutes} phút`;
 }
 
 function getEarlyLeaveMinutes(record) {
@@ -2674,6 +2706,7 @@ function preparePrintData() {
                 <div class="print-summary-card">Ngày đi làm<strong>${stats.totalWorkDays}</strong></div>
                 <div class="print-summary-card">Ngày nghỉ<strong>${stats.leaveDetails.length}</strong></div>
                 <div class="print-summary-card">Ngày về sớm<strong>${stats.earlyLeaveDetails.length}</strong></div>
+                <div class="print-summary-card">Tổng giờ về sớm<strong>${getEarlyLeaveText(stats.earlyLeaveMinutes)}</strong></div>
             `;
     document.getElementById('print-details').innerHTML = `
                 <section class="print-detail-group">
@@ -2695,6 +2728,7 @@ function getReportStats(data = getFilteredData()) {
     const leaveDetails = [];
     const earlyLeaveDetails = [];
     let totalWorkDays = 0;
+    let earlyLeaveMinutes = 0;
 
     data.forEach(item => {
         const status = getEffectiveStatus(item);
@@ -2705,11 +2739,12 @@ function getReportStats(data = getFilteredData()) {
             totalWorkDays++;
             if (status.startsWith('Về sớm')) {
                 earlyLeaveDetails.push(`${formatDisplayDate(item.date)}: ${status} (${item.checkOut || 'Chưa chấm giờ ra'})`);
+                earlyLeaveMinutes += getEarlyLeaveMinutes(item);
             }
         }
     });
 
-    return { totalWorkDays, leaveDetails, earlyLeaveDetails };
+    return { totalWorkDays, leaveDetails, earlyLeaveDetails, earlyLeaveMinutes };
 }
 
 window.openReportModal = function () {
@@ -2718,11 +2753,12 @@ window.openReportModal = function () {
         return;
     }
 
-    const { totalWorkDays, leaveDetails, earlyLeaveDetails } = getReportStats();
+    const { totalWorkDays, leaveDetails, earlyLeaveDetails, earlyLeaveMinutes } = getReportStats();
 
     let htmlContent = `
                 <div style="text-align: left; font-size: 0.95rem; line-height: 1.6;">
                     <p><b>✨ Ngày đi làm:</b> ${totalWorkDays} ngày</p>
+                    <p><b>⏳ Tổng giờ về sớm:</b> ${getEarlyLeaveText(earlyLeaveMinutes)}</p>
                     <p><b>🏖️ Danh sách ngày nghỉ:</b></p>
                     <div style="background: #f1f5f9; padding: 8px 12px; border-radius: 8px; margin-bottom: 8px; max-height: 100px; overflow-y: auto;">
                         ${leaveDetails.length > 0 ? leaveDetails.map(escapeHtml).join('<br>') : 'Không có ngày nghỉ nào.'}
@@ -2937,150 +2973,6 @@ document.querySelector('[data-action="reminders"]').addEventListener('click', wi
 document.querySelector('[data-action="clear-data"]').addEventListener('click', window.confirmClearData);
 document.getElementById('status').addEventListener('change', window.updateButtonState);
 
-const mobileBottomNav = document.getElementById('mobileBottomNav');
-const mobileNavLinks = [...mobileBottomNav.querySelectorAll('[data-nav-target]')];
-let mobileNavScrollHandler = null;
-let mobileNavResizeHandler = null;
-let mobileNavScrollTimer = 0;
-let mobileNavScrollLocked = false;
-let mobileNavX = 0;
-let mobileNavVelocity = 0;
-let mobileNavTarget = 0;
-let mobileNavAnimationFrame = 0;
-
-function animateMobileNavIndicator() {
-    const activeLink = mobileNavLinks.find(link => link.getAttribute('aria-current') === 'page');
-    if (!activeLink) return;
-
-    mobileNavTarget = activeLink.parentElement.offsetLeft + activeLink.offsetWidth / 2;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        if (mobileNavAnimationFrame) cancelAnimationFrame(mobileNavAnimationFrame);
-        mobileNavX = mobileNavTarget;
-        mobileNavVelocity = 0;
-        mobileNavAnimationFrame = 0;
-        mobileBottomNav.style.setProperty('--x', `${mobileNavX}px`);
-        return;
-    }
-
-    function step() {
-        const acceleration = (mobileNavTarget - mobileNavX) * 0.16 - mobileNavVelocity * 0.42;
-        mobileNavVelocity += acceleration;
-        mobileNavX += mobileNavVelocity;
-        mobileBottomNav.style.setProperty('--x', `${mobileNavX.toFixed(2)}px`);
-        if (Math.abs(mobileNavTarget - mobileNavX) > 0.3 || Math.abs(mobileNavVelocity) > 0.3) {
-            mobileNavAnimationFrame = requestAnimationFrame(step);
-        } else {
-            mobileNavX = mobileNavTarget;
-            mobileNavVelocity = 0;
-            mobileBottomNav.style.setProperty('--x', `${mobileNavX}px`);
-            mobileNavAnimationFrame = 0;
-        }
-    }
-
-    if (!mobileNavAnimationFrame) mobileNavAnimationFrame = requestAnimationFrame(step);
-}
-
-function setActiveMobileNavLink(activeLink) {
-    mobileNavLinks.forEach(link => {
-        if (link === activeLink && !link.classList.contains('hidden')) {
-            link.setAttribute('aria-current', 'page');
-        } else {
-            link.removeAttribute('aria-current');
-        }
-    });
-    animateMobileNavIndicator();
-}
-
-function updateMobileNavFromScroll() {
-    const visibleLinks = mobileNavLinks.filter(link => !link.classList.contains('hidden'));
-    if (!visibleLinks.length) return;
-
-    const isAtPageEnd = window.scrollY > 2 && window.scrollY + window.innerHeight
-        >= document.documentElement.scrollHeight - 2;
-    let activeLink = isAtPageEnd ? visibleLinks[visibleLinks.length - 1] : visibleLinks[0];
-    if (!isAtPageEnd) {
-        const activationLine = window.innerHeight * 0.3;
-        visibleLinks.forEach(link => {
-            const target = document.getElementById(link.dataset.navTarget);
-            if (target && target.getBoundingClientRect().top <= activationLine) {
-                activeLink = link;
-            }
-        });
-    }
-
-    setActiveMobileNavLink(activeLink);
-}
-
-function scheduleMobileNavUpdate(delay = 90) {
-    window.clearTimeout(mobileNavScrollTimer);
-    mobileNavScrollTimer = window.setTimeout(() => {
-        mobileNavScrollTimer = 0;
-        mobileNavScrollLocked = false;
-        updateMobileNavFromScroll();
-    }, delay);
-}
-
-function cleanupMobileNavScrollTracking() {
-    if (mobileNavScrollHandler) {
-        window.removeEventListener('scroll', mobileNavScrollHandler);
-        mobileNavScrollHandler = null;
-    }
-    if (mobileNavResizeHandler) {
-        window.removeEventListener('resize', mobileNavResizeHandler);
-        mobileNavResizeHandler = null;
-    }
-    window.clearTimeout(mobileNavScrollTimer);
-    mobileNavScrollTimer = 0;
-    mobileNavScrollLocked = false;
-}
-
-function configureMobileBottomNav(isAdmin) {
-    const role = isAdmin ? 'admin' : 'employee';
-    const visibleLinks = mobileNavLinks.filter(link => {
-        const isVisible = link.dataset.role === role;
-        link.classList.toggle('hidden', !isVisible);
-        link.parentElement.classList.toggle('hidden', !isVisible);
-        return isVisible;
-    });
-    mobileBottomNav.classList.remove('hidden');
-    setActiveMobileNavLink(visibleLinks[0]);
-    cleanupMobileNavScrollTracking();
-    mobileNavScrollHandler = () => scheduleMobileNavUpdate(mobileNavScrollLocked ? 180 : 90);
-    mobileNavResizeHandler = () => scheduleMobileNavUpdate();
-    window.addEventListener('scroll', mobileNavScrollHandler, { passive: true });
-    window.addEventListener('resize', mobileNavResizeHandler);
-    updateMobileNavFromScroll();
-}
-
-mobileNavLinks.forEach(link => {
-    link.addEventListener('click', event => {
-        event.preventDefault();
-        const target = document.getElementById(link.dataset.navTarget);
-        if (!target) return;
-        mobileNavScrollLocked = true;
-        setActiveMobileNavLink(link);
-        target.scrollIntoView({
-            behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-            block: 'start'
-        });
-        scheduleMobileNavUpdate(180);
-    });
-
-    link.addEventListener('keydown', event => {
-        const direction = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-        if (!direction) return;
-        const visibleLinks = mobileNavLinks.filter(item => !item.classList.contains('hidden'));
-        const index = visibleLinks.indexOf(link);
-        if (index < 0) return;
-        event.preventDefault();
-        const nextLink = visibleLinks[(index + direction + visibleLinks.length) % visibleLinks.length];
-        nextLink.focus();
-        nextLink.click();
-    });
-});
-
-window.addEventListener('resize', animateMobileNavIndicator);
-
 onAuthStateChanged(auth, async (user) => {
     setAuthSessionStatus(user ? 'Đang tải dữ liệu tài khoản...' : 'Đang kiểm tra phiên đăng nhập...');
     currentUser = user;
@@ -3088,7 +2980,7 @@ onAuthStateChanged(auth, async (user) => {
         stopWeatherUpdates();
         profileEditorModal.classList.add('hidden');
         updateUserAvatar('U', '');
-        mobileBottomNav.classList.add('hidden');
+        document.getElementById('mobileBottomNav')?.classList.add('hidden');
         cleanupMobileNavScrollTracking();
         resetLoginForm();
         if (blockedLoginMessage) {
@@ -3140,67 +3032,13 @@ onAuthStateChanged(auth, async (user) => {
     } catch (error) {
         console.error(error);
         stopWeatherUpdates();
-        mobileBottomNav.classList.add('hidden');
+        document.getElementById('mobileBottomNav')?.classList.add('hidden');
         cleanupMobileNavScrollTracking();
         appScreen.classList.add('hidden');
         authScreen.classList.remove('hidden');
         authError.textContent = 'Không thể tải dữ liệu tài khoản. Vui lòng thử lại.';
         setAuthSessionStatus('');
     }
-    /**
- * Khởi tạo tính năng xem ảnh dạng Modal
- */
-    function initImageViewer() {
-        // Tạo sẵn các phần tử tham chiếu
-        const modal = document.getElementById('imageViewerModal');
-        const modalImg = document.getElementById('modalFullImage');
-        const captionText = document.getElementById('modalImageCaption');
-        const closeBtn = document.getElementById('closeImageViewer');
+});
 
-        if (!modal) return;
-
-        // Lắng nghe sự kiện click trên toàn bộ document (áp dụng cho cả các ảnh được render động sau này)
-        document.addEventListener('click', function (event) {
-            // Kiểm tra nếu phần tử được click có class hoặc attribute là 'zoomable-img' hoặc nằm trong khung xem ảnh
-            if (event.target.classList.contains('zoomable-img') || event.target.tagName === 'IMG' && event.target.closest('.image-preview-container')) {
-                modal.style.display = 'flex';
-                setTimeout(() => modal.style.opacity = '1', 10); // Hiệu ứng fade-in
-                modalImg.src = event.target.src;
-                captionText.innerHTML = event.target.alt || '';
-            }
-        });
-
-        // Đóng modal khi bấm nút X
-        function closeModal() {
-            modal.style.opacity = '0';
-            setTimeout(() => {
-                modal.style.display = 'none';
-                modalImg.src = '';
-            }, 300);
-        }
-
-        if (closeBtn) {
-            closeBtn.addEventListener('click', closeModal);
-        }
-
-        // Đóng modal khi click ra vùng nền tối bên ngoài ảnh
-        modal.addEventListener('click', function (event) {
-            if (event.target === modal) {
-                closeModal();
-            }
-        });
-
-        // Đóng modal khi bấm phím ESC trên bàn phím
-        document.addEventListener('keydown', function (event) {
-            if (event.key === 'Escape' && modal.style.display === 'flex') {
-                closeModal();
-            }
-        });
-    }
-
-    // Gọi hàm khởi tạo khi DOM đã load xong
-    document.addEventListener('DOMContentLoaded', () => {
-        initImageViewer();
-    });
-}
-);
+initImageViewer();
