@@ -4,6 +4,7 @@ import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWith
 import { escapeHtml, formatDisplayDate, getEarlyLeaveText, parseTime } from "./components/attendance-utils.js";
 import { configureMobileBottomNav, cleanupMobileNavScrollTracking } from "./components/mobile-bottom-nav.js";
 import { initImageViewer } from "./components/image-viewer.js";
+import { mountAdminPanel } from "./src/admin/admin-panel.js";
 
 const firebaseConfig = {
     apiKey: "AIzaSyCj1poSyx9DNXgeA27BP4-M-F1KV5ETFRI",
@@ -604,6 +605,7 @@ function updateTodayStatusCard() {
     const checkInLabel = document.getElementById('todayCheckInLabel');
     const checkOutLabel = document.getElementById('todayCheckOutLabel');
     const scheduleNote = document.getElementById('todayScheduleNote');
+    const upcomingScheduleNote = document.getElementById('upcomingScheduleNote');
     if (!card || !label || !hint || !checkInLabel || !checkOutLabel) return;
 
     const todaySchedule = getAttendanceSchedule(todayStr);
@@ -611,7 +613,18 @@ function updateTodayStatusCard() {
     if (scheduleNote) {
         scheduleNote.classList.toggle('hidden', !todaySchedule);
         if (todaySchedule) {
-            scheduleNote.textContent = `Lịch tăng ca hôm nay: giờ vào dự kiến ${todaySchedule.checkInTime} (có thể chấm sớm tối đa 60 phút), giờ ra dự kiến ${todaySchedule.checkOutTime}.`;
+            scheduleNote.textContent = `Thời gian làm việc hôm nay: bắt đầu lúc ${todaySchedule.checkInTime}, kết thúc lúc ${todaySchedule.checkOutTime}.`;
+        }
+    }
+    if (upcomingScheduleNote) {
+        const upcoming = getUpcomingScheduleChange();
+        upcomingScheduleNote.classList.toggle('hidden', !upcoming);
+        if (upcoming) {
+            const rangeText = upcoming.startDate === upcoming.endDate
+                ? `ngày ${formatScheduleDate(upcoming.startDate)}`
+                : `từ ${formatScheduleDate(upcoming.startDate)} đến ${formatScheduleDate(upcoming.endDate)}`;
+            upcomingScheduleNote.textContent =
+                `Thông báo thay đổi sắp tới: ${rangeText}, thời gian làm việc là ${upcoming.checkInTime}–${upcoming.checkOutTime}.`;
         }
     }
 
@@ -1109,6 +1122,49 @@ function getAttendanceSchedule(date) {
     const schedule = attendanceSchedules?.[date];
     if (!schedule || parseTime(schedule.checkInTime) === null || parseTime(schedule.checkOutTime) === null) return null;
     return schedule;
+}
+
+function formatScheduleDate(dateString) {
+    const [year, month, day] = dateString.split('-');
+    return `${day}/${month}/${year}`;
+}
+
+function getUpcomingScheduleChange() {
+    const defaultSchedule = { checkInTime: '08:00', checkOutTime: '18:30' };
+    const entries = Object.entries(attendanceSchedules || {})
+        .filter(([date, schedule]) => date > todayStr
+            && schedule
+            && parseTime(schedule.checkInTime) !== null
+            && parseTime(schedule.checkOutTime) !== null
+            && (schedule.checkInTime !== defaultSchedule.checkInTime
+                || schedule.checkOutTime !== defaultSchedule.checkOutTime))
+        .sort(([first], [second]) => first.localeCompare(second));
+
+    if (!entries.length) return null;
+
+    const [startDate, firstSchedule] = entries[0];
+    let endDate = startDate;
+    for (let index = 1; index < entries.length; index += 1) {
+        const [date, schedule] = entries[index];
+        const previous = new Date(`${endDate}T00:00:00`);
+        previous.setDate(previous.getDate() + 1);
+        const expectedNextDate = [
+            previous.getFullYear(),
+            String(previous.getMonth() + 1).padStart(2, '0'),
+            String(previous.getDate()).padStart(2, '0')
+        ].join('-');
+        if (date !== expectedNextDate
+            || schedule.checkInTime !== firstSchedule.checkInTime
+            || schedule.checkOutTime !== firstSchedule.checkOutTime) break;
+        endDate = date;
+    }
+
+    return {
+        startDate,
+        endDate,
+        checkInTime: firstSchedule.checkInTime,
+        checkOutTime: firstSchedule.checkOutTime
+    };
 }
 
 function getTodayKey() {
@@ -2077,16 +2133,6 @@ async function deleteUserSubcollection(uid, collectionName) {
     }
 }
 
-document.getElementById('employeeSearch').addEventListener('input', renderEmployees);
-document.getElementById('refreshEmployeesBtn').addEventListener('click', loadEmployees);
-document.getElementById('createEmployeeBtn').addEventListener('click', createEmployeeAccount);
-document.getElementById('adminMonth').value = todayStr.slice(0, 7);
-document.getElementById('adminMonth').addEventListener('change', () => {
-    updateAdminSummary();
-    renderEmployees();
-});
-document.getElementById('adminStatusFilter').addEventListener('change', renderEmployees);
-
 async function createEmployeeAccount() {
     const result = await Swal.fire({
         title: 'Tạo tài khoản nhân viên',
@@ -2188,13 +2234,30 @@ async function createEmployeeAccount() {
     }
 }
 
+function getOvertimeScheduleTargetDates() {
+    const mode = document.getElementById('overtimeScheduleMode')?.value || 'day';
+    const value = document.getElementById('overtimeScheduleDate').value;
+    if (!value) return [];
+    if (mode === 'day') return [value];
+
+    const [year, month] = value.split('-').map(Number);
+    if (!year || !month) return [];
+    const dayCount = new Date(year, month, 0).getDate();
+    return Array.from({ length: dayCount }, (_, index) =>
+        `${value}-${String(index + 1).padStart(2, '0')}`
+    );
+}
+
 function updateOvertimeScheduleForm() {
-    const date = document.getElementById('overtimeScheduleDate').value;
-    const schedules = employees.map(employee => employee.attendanceSchedules?.[date]).filter(Boolean);
+    const targetDates = getOvertimeScheduleTargetDates();
+    const schedules = targetDates.flatMap(date =>
+        employees.map(employee => employee.attendanceSchedules?.[date]).filter(Boolean)
+    );
     const status = document.getElementById('overtimeScheduleStatus');
     const checkInInput = document.getElementById('overtimeScheduleCheckIn');
     const checkOutInput = document.getElementById('overtimeScheduleCheckOut');
     const clearButton = document.getElementById('clearOvertimeScheduleBtn');
+    const mode = document.getElementById('overtimeScheduleMode')?.value || 'day';
     const uniqueSchedules = new Map(schedules.map(schedule => [
         `${schedule.checkInTime}|${schedule.checkOutTime}`,
         schedule
@@ -2204,28 +2267,38 @@ function updateOvertimeScheduleForm() {
         const schedule = [...uniqueSchedules.values()][0];
         checkInInput.value = schedule.checkInTime;
         checkOutInput.value = schedule.checkOutTime;
-        status.textContent = `Đã có lịch ${schedule.checkInTime}–${schedule.checkOutTime} cho ${schedules.length} nhân viên.`;
+        status.textContent = mode === 'month'
+            ? `Đã áp dụng ${schedule.checkInTime}–${schedule.checkOutTime} cho tháng đã chọn.`
+            : `Đã áp dụng ${schedule.checkInTime}–${schedule.checkOutTime} cho ${schedules.length} nhân viên.`;
         clearButton.disabled = false;
     } else if (uniqueSchedules.size > 1) {
         checkInInput.value = '';
         checkOutInput.value = '';
-        status.textContent = 'Lịch ngày này đang khác nhau giữa các nhân viên. Nhập giờ mới để đồng bộ.';
+        status.textContent = mode === 'month'
+            ? 'Thời gian trong tháng đang khác nhau. Nhập giờ mới để đồng bộ cả tháng.'
+            : 'Thời gian của ngày này đang khác nhau giữa các nhân viên. Nhập giờ mới để đồng bộ.';
         clearButton.disabled = false;
     } else {
         checkInInput.value = '08:00';
         checkOutInput.value = '18:30';
-        status.textContent = 'Chưa thiết lập lịch riêng cho ngày này.';
+        status.textContent = mode === 'month'
+            ? 'Chưa thiết lập thời gian làm việc riêng cho tháng này.'
+            : 'Chưa thiết lập thời gian làm việc riêng cho ngày này.';
         clearButton.disabled = true;
     }
 }
 
 async function saveOvertimeSchedule(clearSchedule = false) {
-    const date = document.getElementById('overtimeScheduleDate').value;
+    const dateValue = document.getElementById('overtimeScheduleDate').value;
+    const targetDates = getOvertimeScheduleTargetDates();
+    const mode = document.getElementById('overtimeScheduleMode')?.value || 'day';
     const checkInTime = document.getElementById('overtimeScheduleCheckIn').value;
     const checkOutTime = document.getElementById('overtimeScheduleCheckOut').value;
     const button = document.getElementById(clearSchedule ? 'clearOvertimeScheduleBtn' : 'saveOvertimeScheduleBtn');
-    if (!date) {
-        Swal.fire('Thiếu ngày', 'Vui lòng chọn ngày áp dụng lịch.', 'warning');
+    if (!dateValue || !targetDates.length) {
+        Swal.fire(mode === 'month' ? 'Thiếu tháng' : 'Thiếu ngày', mode === 'month'
+            ? 'Vui lòng chọn tháng áp dụng lịch.'
+            : 'Vui lòng chọn ngày áp dụng lịch.', 'warning');
         return;
     }
     if (!clearSchedule && (parseTime(checkInTime) === null || parseTime(checkOutTime) === null
@@ -2245,8 +2318,10 @@ async function saveOvertimeSchedule(clearSchedule = false) {
         let batchSize = 0;
         employees.forEach(employee => {
             const schedules = { ...(employee.attendanceSchedules || {}) };
-            if (clearSchedule) delete schedules[date];
-            else schedules[date] = { checkInTime, checkOutTime };
+            targetDates.forEach(date => {
+                if (clearSchedule) delete schedules[date];
+                else schedules[date] = { checkInTime, checkOutTime };
+            });
             batch.set(doc(db, 'users', employee.uid), {
                 attendanceSchedules: schedules,
                 updatedAt: serverTimestamp(),
@@ -2263,7 +2338,9 @@ async function saveOvertimeSchedule(clearSchedule = false) {
         await Promise.all(batches);
         await setDoc(doc(db, 'auditLogs', `${Date.now()}-${currentUser.uid}`), {
             action: clearSchedule ? 'DELETE_ATTENDANCE_SCHEDULE' : 'UPDATE_ATTENDANCE_SCHEDULE',
-            date,
+            date: mode === 'month' ? dateValue : targetDates[0],
+            mode,
+            affectedDates: targetDates,
             schedule: clearSchedule ? null : { checkInTime, checkOutTime },
             affectedEmployees: employees.length,
             updatedBy: currentUser.uid,
@@ -2271,15 +2348,17 @@ async function saveOvertimeSchedule(clearSchedule = false) {
         });
         employees = employees.map(employee => {
             const schedules = { ...(employee.attendanceSchedules || {}) };
-            if (clearSchedule) delete schedules[date];
-            else schedules[date] = { checkInTime, checkOutTime };
+            targetDates.forEach(date => {
+                if (clearSchedule) delete schedules[date];
+                else schedules[date] = { checkInTime, checkOutTime };
+            });
             return { ...employee, attendanceSchedules: schedules };
         });
         updateOvertimeScheduleForm();
         Swal.fire({
             icon: 'success',
-            title: clearSchedule ? 'Đã xóa lịch tăng ca' : 'Đã áp dụng lịch tăng ca',
-            text: `${date}: ${clearSchedule ? 'đã trở về giờ chấm công mặc định' : `${checkInTime}–${checkOutTime}`} · ${employees.length} nhân viên`,
+            title: clearSchedule ? 'Đã khôi phục thời gian mặc định' : 'Đã áp dụng thời gian làm việc',
+            text: `${mode === 'month' ? `Tháng ${dateValue}` : `Ngày ${dateValue}`}: ${clearSchedule ? 'đã trở về giờ chấm công mặc định' : `${checkInTime}–${checkOutTime}`} · ${employees.length} nhân viên`,
             timer: 1900,
             showConfirmButton: false
         });
@@ -2395,15 +2474,6 @@ async function saveHolidaySchedule(clearSchedule = false) {
         button.disabled = false;
     }
 }
-
-document.getElementById('overtimeScheduleDate').value = todayStr;
-document.getElementById('overtimeScheduleDate').addEventListener('change', updateOvertimeScheduleForm);
-document.getElementById('saveOvertimeScheduleBtn').addEventListener('click', () => saveOvertimeSchedule());
-document.getElementById('clearOvertimeScheduleBtn').addEventListener('click', () => saveOvertimeSchedule(true));
-document.getElementById('holidayScheduleDate').value = todayStr;
-document.getElementById('holidayScheduleDate').addEventListener('change', updateHolidayScheduleForm);
-document.getElementById('saveHolidayScheduleBtn').addEventListener('click', () => saveHolidaySchedule());
-document.getElementById('clearHolidayScheduleBtn').addEventListener('click', () => saveHolidaySchedule(true));
 
 window.saveAttendance = async function () {
     const date = dateInput.value;
@@ -2843,134 +2913,10 @@ window.resetTodayRecord = async function () {
     });
 };
 
-window.enableReminders = async function () {
-    if (!('Notification' in window)) {
-        Swal.fire('Không hỗ trợ', 'Trình duyệt này không hỗ trợ thông báo.', 'info');
-        return;
-    }
-    const permission = await Notification.requestPermission();
-    if (permission !== 'granted') {
-        Swal.fire('Chưa bật thông báo', 'Bạn cần cho phép thông báo trong trình duyệt.', 'warning');
-        return;
-    }
-    localStorage.setItem(`attendance-reminders-${currentUser.uid}`, 'true');
-    scheduleReminders();
-    new Notification('Nhắc chấm công', { body: 'Đã bật nhắc lúc 08:20 và 18:20 khi trang đang mở.' });
-    Swal.fire({ icon: 'success', title: 'Đã bật nhắc', text: 'Hãy mở trang vào các khung giờ nhắc để nhận thông báo.', timer: 1800, showConfirmButton: false });
-};
-
-function scheduleReminders() {
-    if (!currentUser || localStorage.getItem(`attendance-reminders-${currentUser.uid}`) !== 'true') return;
-    if (window.attendanceReminderTimer) clearInterval(window.attendanceReminderTimer);
-    window.attendanceReminderTimer = setInterval(() => {
-        const parts = new Intl.DateTimeFormat('en-GB', {
-            timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hour12: false
-        }).formatToParts(new Date());
-        const hour = parts.find(part => part.type === 'hour').value;
-        const minute = parts.find(part => part.type === 'minute').value;
-        const key = `${todayStr}-${hour}:${minute}`;
-        if ((hour === '08' && minute === '20' || hour === '18' && minute === '20')
-            && localStorage.getItem('last-attendance-reminder') !== key
-            && Notification.permission === 'granted') {
-            localStorage.setItem('last-attendance-reminder', key);
-            new Notification('Nhắc chấm công', { body: 'Bạn hãy kiểm tra và ghi nhận chấm công hôm nay.' });
-        }
-    }, 30000);
-}
-
-function getAvailableMonths() {
-    const months = new Set();
-    globalAttendanceData.forEach(record => {
-        if (record && record.date) {
-            const monthKey = record.date.slice(0, 7);
-            months.add(monthKey);
-        }
-    });
-    return Array.from(months).sort().reverse();
-}
-
-window.confirmClearData = function () {
-    const availableMonths = getAvailableMonths();
-
-    if (availableMonths.length === 0) {
-        Swal.fire('Không có dữ liệu', 'Không có dữ liệu nào để xóa.', 'info');
-        return;
-    }
-
-    const monthOptions = availableMonths.map(month => {
-        const [year, monthNum] = month.split('-');
-        const monthName = new Intl.DateTimeFormat('vi-VN', { month: 'long', year: 'numeric' })
-            .format(new Date(year, parseInt(monthNum) - 1));
-        return { value: month, text: monthName };
-    });
-
-    let selectedMonth = availableMonths[0];
-
-    Swal.fire({
-        title: 'Xóa Dữ Liệu Chấm Công',
-        html: `
-            <div style="text-align: left; margin: 20px 0;">
-                <p style="margin-bottom: 10px;"><strong>Chọn tháng muốn xóa:</strong></p>
-                <select id="clearMonthSelect" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 5px; font-size: 1rem;">
-                    ${monthOptions.map(opt => `<option value="${opt.value}">${opt.text}</option>`).join('')}
-                </select>
-                <p style="color: #ef4444; margin-top: 15px; font-size: 0.9rem;">⚠️ Hành động này chỉ xóa dữ liệu của tháng được chọn!</p>
-            </div>
-        `,
-        icon: 'warning',
-        showCancelButton: true,
-        confirmButtonColor: '#ef4444',
-        cancelButtonColor: '#64748b',
-        confirmButtonText: 'Xác nhận xóa',
-        cancelButtonText: 'Hủy bỏ',
-        didOpen: () => {
-            const select = document.getElementById('clearMonthSelect');
-            select.addEventListener('change', (e) => {
-                selectedMonth = e.target.value;
-            });
-        }
-    }).then(async (result) => {
-        if (result.isConfirmed) {
-            try {
-                const querySnapshot = await getDocs(getUserAttendanceCollection());
-                const batches = [];
-                let batch = writeBatch(db);
-                let deleteCount = 0;
-
-                querySnapshot.docs.forEach((record, index) => {
-                    const recordData = record.data();
-                    if (recordData.date && recordData.date.startsWith(selectedMonth)) {
-                        batch.delete(record.ref);
-                        deleteCount++;
-                        if (deleteCount % 450 === 0) {
-                            batches.push(batch.commit());
-                            batch = writeBatch(db);
-                        }
-                    }
-                });
-
-                if (deleteCount % 450 !== 0 && deleteCount > 0) batches.push(batch.commit());
-                if (batches.length > 0) await Promise.all(batches);
-
-                const monthName = new Intl.DateTimeFormat('vi-VN', { month: 'long', year: 'numeric' })
-                    .format(new Date(selectedMonth.split('-')[0], parseInt(selectedMonth.split('-')[1]) - 1));
-
-                Swal.fire('Đã xóa!', `Dữ liệu tháng ${monthName} đã được xóa (${deleteCount} ngày).`, 'success');
-                await loadAttendance();
-            } catch (e) {
-                console.error(e);
-                Swal.fire('Lỗi', 'Không thể xóa dữ liệu.', 'error');
-            }
-        }
-    });
-};
-
 document.getElementById('saveBtn').addEventListener('click', window.saveAttendance);
 document.getElementById('saveProfileBtn').addEventListener('click', window.saveProfile);
 document.getElementById('resetTodayBtn').addEventListener('click', window.resetTodayRecord);
 document.querySelector('[data-action="report"]').addEventListener('click', window.openReportModal);
-document.querySelector('[data-action="reminders"]').addEventListener('click', window.enableReminders);
-document.querySelector('[data-action="clear-data"]').addEventListener('click', window.confirmClearData);
 document.getElementById('status').addEventListener('change', window.updateButtonState);
 
 onAuthStateChanged(auth, async (user) => {
@@ -3008,7 +2954,7 @@ onAuthStateChanged(auth, async (user) => {
         appScreen.classList.remove('hidden');
         const isAdmin = user.email?.toLowerCase() === adminEmail;
         configureMobileBottomNav(isAdmin);
-        document.getElementById('adminPanel').classList.toggle('hidden', !isAdmin);
+        document.getElementById('adminPanel')?.classList.toggle('hidden', !isAdmin);
         document.getElementById('employeeTodaySummary').classList.toggle('hidden', isAdmin);
         document.getElementById('employeeWorkspace').classList.toggle('hidden', isAdmin);
         document.getElementById('appTitle').textContent = isAdmin ? 'Bảng quản lý nhân viên' : 'Sổ chấm công cá nhân';
@@ -3024,10 +2970,22 @@ onAuthStateChanged(auth, async (user) => {
         if (roleLabel) roleLabel.textContent = isAdmin ? 'Quản trị viên' : (profile.role || 'Nhân viên');
         startWeatherUpdates();
         if (isAdmin) {
+            await mountAdminPanel({
+                today: todayStr,
+                callbacks: {
+                    renderEmployees,
+                    loadEmployees,
+                    createEmployee: createEmployeeAccount,
+                    updateAdminSummary,
+                    updateOvertimeSchedule: updateOvertimeScheduleForm,
+                    saveOvertimeSchedule,
+                    updateHolidaySchedule: updateHolidayScheduleForm,
+                    saveHolidaySchedule
+                }
+            });
             await loadEmployees();
         } else {
             await loadAttendance();
-            scheduleReminders();
         }
     } catch (error) {
         console.error(error);

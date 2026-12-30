@@ -2538,7 +2538,7 @@ input[readonly] {
 
 .overtime-schedule-fields {
     display: grid;
-    grid-template-columns: minmax(150px, 1.2fr) repeat(2, minmax(130px, 1fr));
+    grid-template-columns: repeat(4, minmax(130px, 1fr));
     gap: 10px;
 }
 
@@ -2547,7 +2547,8 @@ input[readonly] {
     gap: 5px;
 }
 
-.overtime-schedule-fields input {
+.overtime-schedule-fields input,
+.overtime-schedule-fields select {
     width: 100%;
 }
 
@@ -2588,6 +2589,13 @@ input[readonly] {
     background: var(--amber-soft);
     color: var(--ink);
     font-size: 0.82rem;
+}
+
+.upcoming-schedule-note {
+    border-left-color: var(--teal);
+    background: var(--teal-soft);
+    color: var(--ink);
+    font-weight: 600;
 }
 
 .admin-dashboard {

@@ -147,6 +147,8 @@
                     </div>
                 </div>
                 <p id="todayScheduleNote" class="today-schedule-note hidden"></p>
+                <p id="upcomingScheduleNote" class="today-schedule-note upcoming-schedule-note hidden"
+                    role="status" aria-live="polite"></p>
             </section>
 
             <!-- Lucian UX/UI Prompt #094 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#094 -->
@@ -203,167 +205,7 @@
             </section>
         </div>
 
-        <section id="adminPanel" class="admin-panel hidden">
-            <div class="section-heading">
-                <div>
-                    <span class="eyebrow">QUẢN TRỊ</span>
-                    <h2>Đội ngũ nhân viên</h2>
-                </div>
-                <div class="admin-heading-actions">
-                    <button id="createEmployeeBtn" type="button" class="btn-primary">+ Tạo tài khoản</button>
-                    <button id="refreshEmployeesBtn" type="button" class="btn-secondary">↻ Làm mới</button>
-                </div>
-            </div>
-            <div class="admin-summary">
-                <div class="admin-stat">
-                    <strong id="totalEmployees">0</strong>
-                    <span>Tổng nhân viên</span>
-                </div>
-                <div class="admin-stat is-active">
-                    <strong id="activeEmployees">0</strong>
-                    <span>Đang hoạt động</span>
-                </div>
-                <div class="admin-stat is-checked">
-                    <strong id="checkedEmployees">0</strong>
-                    <span>Đã chấm hôm nay</span>
-                </div>
-                <div class="admin-stat is-late">
-                    <strong id="lateEmployees">0</strong>
-                    <span>Đi trễ</span>
-                </div>
-                <div class="admin-stat is-missing">
-                    <strong id="missingEmployees">0</strong>
-                    <span>Thiếu công</span>
-                </div>
-                <div class="admin-stat is-leave">
-                    <strong id="leaveEmployees">0</strong>
-                    <span>Đang nghỉ</span>
-                </div>
-            </div>
-            <section class="overtime-schedule" aria-labelledby="overtimeScheduleTitle">
-                <div>
-                    <span class="eyebrow">ĐIỀU CHỈNH CA</span>
-                    <h3 id="overtimeScheduleTitle">Lịch chấm công tăng ca</h3>
-                    <p>Áp dụng giờ vào/ra riêng cho toàn bộ nhân viên trong ngày đã chọn.</p>
-                </div>
-                <div class="overtime-schedule-fields">
-                    <label>
-                        <span>Ngày áp dụng</span>
-                        <input id="overtimeScheduleDate" type="date">
-                    </label>
-                    <label>
-                        <span>Giờ vào dự kiến</span>
-                        <input id="overtimeScheduleCheckIn" type="time" value="08:00">
-                    </label>
-                    <label>
-                        <span>Giờ ra dự kiến</span>
-                        <input id="overtimeScheduleCheckOut" type="time" value="18:30">
-                    </label>
-                </div>
-                <div class="overtime-schedule-actions">
-                    <span id="overtimeScheduleStatus" role="status" aria-live="polite"></span>
-                    <button id="clearOvertimeScheduleBtn" type="button" class="btn-outline">Xóa lịch ngày này</button>
-                    <button id="saveOvertimeScheduleBtn" type="button" class="btn-primary">Áp dụng lịch</button>
-                </div>
-            </section>
-            <section id="holidaySchedulePanel" class="overtime-schedule holiday-schedule"
-                aria-labelledby="holidayScheduleTitle">
-                <div>
-                    <span class="eyebrow">ĐIỀU CHỈNH NGÀY NGHỈ</span>
-                    <h3 id="holidayScheduleTitle">Lịch nghỉ của nhân viên</h3>
-                    <p>Thiết lập ngày nghỉ riêng theo lịch công ty và đồng bộ cho toàn bộ nhân viên.</p>
-                </div>
-                <div class="overtime-schedule-fields holiday-schedule-fields">
-                    <label>
-                        <span>Ngày nghỉ</span>
-                        <input id="holidayScheduleDate" type="date">
-                    </label>
-                    <label>
-                        <span>Tên ngày nghỉ</span>
-                        <input id="holidayScheduleName" type="text" maxlength="80" placeholder="Ví dụ: Nghỉ bù">
-                    </label>
-                </div>
-                <div class="overtime-schedule-actions">
-                    <span id="holidayScheduleStatus" role="status" aria-live="polite"></span>
-                    <button id="clearHolidayScheduleBtn" type="button" class="btn-outline">Xóa lịch ngày này</button>
-                    <button id="saveHolidayScheduleBtn" type="button" class="btn-primary">Áp dụng ngày nghỉ</button>
-                </div>
-            </section>
-            <div id="adminDashboard" class="admin-dashboard">
-                <div class="admin-dashboard-heading">
-                    <div>
-                        <span class="eyebrow">PHÂN TÍCH NHANH</span>
-                        <h3>Toàn cảnh chấm công</h3>
-                    </div>
-                    <span id="adminDashboardPeriod" class="dashboard-period">Tháng hiện tại</span>
-                </div>
-                <div class="admin-insight-grid">
-                    <article class="insight-card insight-card-wide">
-                        <div class="insight-card-heading">
-                            <div>
-                                <span class="insight-kicker">NHỊP ĐỘ ĐI LÀM</span>
-                                <h4>Số lượt chấm theo ngày</h4>
-                            </div>
-                            <span id="attendanceRateLabel" class="insight-value">0%</span>
-                        </div>
-                        <div id="attendanceChart" class="attendance-chart"
-                            aria-label="Biểu đồ lượt chấm công theo ngày"></div>
-                        <div class="chart-axis"><span>Đầu tháng</span><span>Giữa tháng</span><span>Cuối tháng</span>
-                        </div>
-                    </article>
-                    <article class="insight-card status-insight-card">
-                        <div class="insight-card-heading">
-                            <div>
-                                <span class="insight-kicker">PHÂN BỔ TRẠNG THÁI</span>
-                                <h4>Tình hình tháng</h4>
-                            </div>
-                        </div>
-                        <div class="status-chart-wrap">
-                            <div id="statusDonut" class="status-donut"><span id="statusDonutTotal">0</span><small>bản
-                                    ghi</small></div>
-                            <div id="statusLegend" class="status-legend"></div>
-                        </div>
-                    </article>
-                </div>
-                <div class="admin-insight-grid admin-insight-grid-bottom">
-                    <article class="insight-card">
-                        <div class="insight-card-heading">
-                            <div>
-                                <span class="insight-kicker">CẦN QUAN TÂM</span>
-                                <h4>Trạng thái hôm nay</h4>
-                            </div>
-                            <span id="todayCoverageLabel" class="subtle-label">0/0 đã chấm</span>
-                        </div>
-                        <div id="todayAttentionList" class="attention-list"></div>
-                    </article>
-                    <article class="insight-card">
-                        <div class="insight-card-heading">
-                            <div>
-                                <span class="insight-kicker">HIỆU SUẤT ĐỘI NGŨ</span>
-                                <h4>Nhân viên nổi bật</h4>
-                            </div>
-                            <span class="subtle-label">Theo ngày công</span>
-                        </div>
-                        <div id="employeeLeaderboard" class="leaderboard"></div>
-                    </article>
-                </div>
-            </div>
-            <div id="adminEmployees" class="admin-tools">
-                <input id="adminMonth" type="month" aria-label="Tháng báo cáo">
-                <select id="adminStatusFilter" aria-label="Lọc trạng thái">
-                    <option value="">Tất cả trạng thái</option>
-                    <option value="Đi làm">Đi làm</option>
-                    <option value="Đi trễ">Đi trễ</option>
-                    <option value="Về sớm">Về sớm</option>
-                    <option value="Nghỉ">Nghỉ</option>
-                    <option value="Quên chấm công">Quên chấm công</option>
-                    <option value="Thiếu giờ">Thiếu giờ</option>
-                </select>
-                <input id="employeeSearch" type="search" placeholder="Tìm tên hoặc email nhân viên"
-                    aria-label="Tìm nhân viên">
-            </div>
-            <div id="employeeList" class="employee-list" aria-busy="true"></div>
-        </section>
+        <div id="adminMount"></div>
 
         <div id="employeeWorkspace" class="workspace-layout">
             <section id="attendanceBook" class="attendance-book">
@@ -439,9 +281,6 @@
 
                 <div class="quick-actions">
                     <button type="button" class="btn-secondary" data-action="report">▣ Thống kê & in</button>
-                    <button type="button" class="btn-secondary" data-action="reminders">◷ Nhắc chấm công</button>
-                    <button type="button" class="btn-danger-outline" data-action="clear-data">Xóa dữ liệu của
-                        tôi</button>
                 </div>
             </section>
 
