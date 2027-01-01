@@ -227,16 +227,25 @@ function initializeDarkMode() {
 
     if (darkModeEnabled) {
         document.body.classList.add('dark-mode');
+        document.documentElement.dataset.theme = 'dark';
         if (darkModeBtn) darkModeBtn.textContent = '☀️';
         if (themeColor) themeColor.setAttribute('content', '#0a1826');
+    } else {
+        document.documentElement.dataset.theme = 'light';
     }
 
     if (darkModeBtn) {
+        const isDarkMode = document.body.classList.contains('dark-mode');
+        darkModeBtn.setAttribute('aria-label', isDarkMode ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối');
+        darkModeBtn.title = isDarkMode ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối';
         darkModeBtn.addEventListener('click', () => {
             document.body.classList.toggle('dark-mode');
             const isDarkMode = document.body.classList.contains('dark-mode');
             localStorage.setItem('attendance-dark-mode', isDarkMode);
+            document.documentElement.dataset.theme = isDarkMode ? 'dark' : 'light';
             darkModeBtn.textContent = isDarkMode ? '☀️' : '◐';
+            darkModeBtn.setAttribute('aria-label', isDarkMode ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối');
+            darkModeBtn.title = isDarkMode ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối';
             if (themeColor) themeColor.setAttribute('content', isDarkMode ? '#0a1826' : '#0f2744');
         });
     }
